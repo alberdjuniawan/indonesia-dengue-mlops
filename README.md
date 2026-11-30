@@ -275,6 +275,35 @@ docker compose up -d --scale mlflow-serving=3
 
 > **Catatan:** Untuk mengubah jumlah replika default secara permanen, ubah nilai `deploy.replicas` pada layanan `mlflow-serving` di `docker-compose.yaml`. Nginx (`deploy/nginx/nginx.conf`) menggunakan Docker embedded DNS resolver (`127.0.0.11`) sehingga replika baru otomatis menerima distribusi beban kerja.
 
+## Observabilitas & Pemantauan Model (LK-11: Prometheus & Grafana)
+
+Seluruh replika model MLflow (`mlflow-serving`) dan layanan FastAPI (`api`) mengekspos metrik operasional, utilisasi sumber daya, serta deteksi pergeseran distribusi (*data drift*) pada endpoint `/metrics` yang dikumpulkan oleh **Prometheus** dan divisualisasikan secara otomatis di **Grafana**.
+
+### 1. Metrik yang Diekspos (`/metrics`)
+
+* **Throughput & Reliabilitas:** `dengue_prediction_requests_total`, `dengue_prediction_errors_total`
+* **Latensi Inferensi:** Histogram `dengue_prediction_latency_seconds_bucket` (untuk menghitung persentil `p50` dan `p95` di Grafana) serta `dengue_prediction_duration_seconds`
+* **Skor Prediksi & Deteksi Data Drift:** `dengue_feature_drift_psi` (Population Stability Index fitur input terhadap baseline), `dengue_prediction_drift_psi` (PSI distribusi output prediksi), `dengue_last_prediction_cases`, `dengue_prediction_cases_avg`, dan `dengue_model_mae_rolling`
+* **Pemanfaatan Sumber Daya Kontainer:** `process_cpu_seconds_total` (untuk CPU %) dan `process_resident_memory_bytes` (penggunaan RAM per replika)
+
+### 2. Multi-Replica Scraping (`deploy/prometheus/prometheus.yml`)
+
+Prometheus menggunakan `dns_sd_configs` pada jaringan `dengue-network` dengan interval scraping `5s` untuk menemukan seluruh IP replika `mlflow-serving:8080` secara otomatis, sehingga penambahan atau pengurangan replika langsung terpantau tanpa mengubah konfigurasi target secara manual.
+
+### 3. Auto-Provisioning Dashboard Grafana
+
+Saat `docker compose up -d` dijalankan, Grafana (`http://localhost:3000`) secara otomatis terhubung ke datasource Prometheus (`deploy/grafana/provisioning/datasources/prometheus.yml`) dan memuat dashboard **Indonesia Dengue MLOps — Model Serving & Drift Observability** (`deploy/grafana/dashboards/dengue-mlops-observability.json`).
+
+### 4. Simulasi Beban Kerja & Deteksi Model Decay
+
+Jalankan simulasi beban kerja dua fase (90 request baseline normal + 90 request *drifted* dengan anomali iklim & lonjakan kasus) ke endpoint 3 replika:
+
+```bash
+uv run python scripts/simulate_traffic.py --baseline 90 --drift 90 --delay 0.22
+```
+
+* **Deteksi Penurunan Performa (*Model Decay*):** Ketika distribusi fitur atau output bergeser signifikan ($\text{PSI} \ge 0.20$), panel **Data & Prediction Drift Detection** langsung berubah ke zona merah sebagai indikator awal (*early warning*) terjadinya *covariate/concept drift* sebelum ground truth mingguan tersedia. Jika disertai lonjakan `dengue_model_mae_rolling` (dari `/v1/feedback`) atau anomali latensi `p95`, tim dapat segera memicu *retraining* (`scripts/trigger_retraining.py`).
+
 ## Project Structure
 
 ```text
@@ -324,12 +353,19 @@ indonesia-dengue-mlops/
 │       └── monitoring/
 ├── tests/
 ├── deploy/
+│   ├── grafana/
+│   │   ├── dashboards/
+│   │   │   └── dengue-mlops-observability.json
+│   │   └── provisioning/
+│   │       ├── dashboards/dashboards.yml
+│   │       └── datasources/prometheus.yml
 │   ├── nginx/
 │   │   └── nginx.conf
 │   └── prometheus/
 │       └── prometheus.yml
 ├── Dockerfile
 ├── Dockerfile.mlflow
+├── Dockerfile.mlflow-serving
 ├── docker-compose.yaml
 ├── pyproject.toml
 └── uv.lock
