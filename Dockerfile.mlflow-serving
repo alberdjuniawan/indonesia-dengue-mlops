@@ -15,12 +15,15 @@ RUN pip install --no-cache-dir \
     "scikit-learn"
 
 COPY models/mlflow_serving_model /opt/ml/model
+COPY src /opt/mlflow/src
 
 ENV MLFLOW_DISABLE_AGENT_HINT=1
+ENV PYTHONPATH="/opt/mlflow/src"
+ENV MLFLOW_MODEL_PATH="/opt/ml/model"
 
 EXPOSE 8080
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -f http://localhost:8080/ping || exit 1
 
-CMD ["mlflow", "models", "serve", "-m", "/opt/ml/model", "--host", "0.0.0.0", "--port", "8080", "--env-manager", "local"]
+CMD ["uvicorn", "dengue_mlops.monitoring.mlflow_metrics_app:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]

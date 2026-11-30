@@ -117,7 +117,9 @@ def predict_single(request: DenguePredictionRequest) -> DenguePredictionResponse
     pred_value = preds[0]
     duration = time.perf_counter() - start_t
 
-    metrics.record_request(duration=duration, predicted_cases=pred_value)
+    metrics.record_inference_batch(
+        duration=duration, features_batch=features_vec, predictions=[pred_value]
+    )
 
     return DenguePredictionResponse(
         province=request.province,
@@ -157,8 +159,9 @@ def predict_batch(batch_req: BatchPredictionRequest) -> BatchPredictionResponse:
         for item, pred_val in zip(batch_req.items, preds, strict=False)
     ]
 
-    for p in preds:
-        metrics.record_request(duration=total_duration / max(1, len(preds)), predicted_cases=p)
+    metrics.record_inference_batch(
+        duration=total_duration, features_batch=matrix, predictions=preds
+    )
 
     return BatchPredictionResponse(
         predictions=responses,
