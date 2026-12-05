@@ -12,5 +12,10 @@ htmlcov
 .devcontainer
 .vscode
 mlruns
-data/raw/skdr/*.pdf
+mlflow.db
+data/raw
+data/interim
+data/processed
+data/features
+models/mlflow_serving_model
 tests/fixtures/skdr/*.pdf

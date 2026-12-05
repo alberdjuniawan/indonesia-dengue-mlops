@@ -14,12 +14,17 @@ RUN pip install --no-cache-dir \
     "pandas" \
     "scikit-learn"
 
-COPY models/mlflow_serving_model /opt/ml/model
 COPY src /opt/mlflow/src
+COPY models/registry /opt/mlflow/models/registry
+COPY scripts/export_serving_model.py /opt/mlflow/scripts/export_serving_model.py
 
 ENV MLFLOW_DISABLE_AGENT_HINT=1
 ENV PYTHONPATH="/opt/mlflow/src"
 ENV MLFLOW_MODEL_PATH="/opt/ml/model"
+
+RUN python /opt/mlflow/scripts/export_serving_model.py \
+    --output /opt/ml/model \
+    --registry-dir /opt/mlflow/models/registry
 
 EXPOSE 8080
 

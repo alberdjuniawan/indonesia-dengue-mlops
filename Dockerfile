@@ -36,11 +36,10 @@ ENV PYTHONPATH="/app/src:$PYTHONPATH"
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser
 
-# Copy application source code, models, configs, and data
+# Copy application source code, models, and configs
 COPY --chown=appuser:appuser src /app/src
 COPY --chown=appuser:appuser config /app/config
 COPY --chown=appuser:appuser models /app/models
-COPY --chown=appuser:appuser data /app/data
 
 EXPOSE 8000
 

@@ -7,9 +7,9 @@ services:
     container_name: dengue-ml-mlflow
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      - "${MLFLOW_PORT:-5000}:5000"
     volumes:
-      - ./mlflow.db:/mlflow/mlflow.db
+      - mlflow_db:/mlflow/db
       - ./mlruns:/mlflow/mlruns
       - mlflow_artifacts:/mlflow/artifacts
     command: >
@@ -17,7 +17,7 @@ services:
       --host 0.0.0.0
       --port 5000
       --allowed-hosts localhost:*,127.0.0.1:*,mlflow:*,mlflow:5000
-      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --backend-store-uri sqlite:////mlflow/db/mlflow.db
       --default-artifact-root /mlflow/artifacts
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
@@ -36,7 +36,7 @@ services:
     container_name: dengue-ml-api
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:8000"
     environment:
       - PORT=8000
       - WORKERS=4
@@ -62,7 +62,7 @@ services:
     container_name: dengue-ml-prometheus
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -79,7 +79,7 @@ services:
     container_name: dengue-ml-grafana
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${GRAFANA_PORT:-3000}:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin
@@ -98,8 +98,10 @@ services:
       - dengue-network
 
   mlflow-serving:
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow-serving
     image: indonesia-dengue-mlops/mlflow-serving:latest
-    pull_policy: never
     restart: unless-stopped
     environment:
       - MLFLOW_MODELS_WORKERS=1
@@ -124,7 +126,7 @@ services:
     container_name: dengue-ml-lb
     restart: unless-stopped
     ports:
-      - "8080:80"
+      - "${MLFLOW_LB_PORT:-8080}:80"
     volumes:
       - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -139,6 +141,8 @@ networks:
     driver: bridge
 
 volumes:
+  mlflow_db:
+    name: dengue_mlflow_db
   mlflow_artifacts:
     name: dengue_mlflow_artifacts
   prometheus_data:
