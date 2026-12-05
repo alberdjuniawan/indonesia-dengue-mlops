@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from dengue_mlops.monitoring.continual import (
+    evaluate_champion_challenger,
+    evaluate_drift_and_triggers,
+)
 from dengue_mlops.monitoring.drift import DriftDetector, calculate_psi
 from dengue_mlops.monitoring.metrics_exporter import PrometheusMetrics
 from dengue_mlops.monitoring.performance import PerformanceMonitor
@@ -70,3 +74,35 @@ def test_prometheus_histogram_and_live_drift_tracking() -> None:
     assert "dengue_prediction_latency_seconds_bucket" in text
     assert "process_resident_memory_bytes" in text
     assert "process_cpu_seconds_total" in text
+
+
+def test_champion_challenger_gate_approval_and_rollback() -> None:
+    incumbent = {"mae": 13.7, "rmse": 29.2, "r2": 0.965, "wape": 14.0}
+    better_challenger = {"mae": 13.4, "rmse": 28.5, "r2": 0.968, "wape": 13.6}
+    regressed_challenger = {"mae": 15.1, "rmse": 31.0, "r2": 0.955, "wape": 15.2}
+
+    ok = evaluate_champion_challenger(incumbent, better_challenger)
+    assert ok["approved"] is True
+    assert ok["mae_delta"] < 0
+
+    rejected = evaluate_champion_challenger(
+        incumbent, regressed_challenger, max_mae_regression=0.25
+    )
+    assert rejected["approved"] is False
+    assert any("regressed" in reason for reason in rejected["reasons"])
+
+
+def test_evaluate_drift_and_triggers_force_flag() -> None:
+    res = evaluate_drift_and_triggers(force=True)
+    assert res["should_retrain"] is True
+    assert "manual_force" in res["trigger_reasons"]
+    assert "max_psi" in res["covariate_drift"]
+    assert "prediction_psi" in res["prediction_drift"]
+
+
+def test_continual_pipeline_automated_ingestion_none_mode() -> None:
+    from scripts.continual_pipeline import run_automated_ingestion
+
+    rep = run_automated_ingestion(source_mode="none")
+    assert rep["source_mode"] == "none"
+    assert rep["skdr"] == "skipped"

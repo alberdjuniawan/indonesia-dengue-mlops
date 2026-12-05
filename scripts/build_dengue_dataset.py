@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import contextlib
 import csv
 import io
@@ -129,7 +130,30 @@ def process_report(pdf_path: Path, year: int, week: int):
     return (result, validation, method, "", page_number)
 
 
+def _load_existing_dengue(path: Path) -> dict[tuple[int, int, str], dict]:
+    if not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8", newline="") as file:
+        return {
+            (int(r["year"]), int(r["week"]), str(r["province"])): {
+                "year": int(r["year"]),
+                "week": int(r["week"]),
+                "province": str(r["province"]),
+                "cases": int(r["cases"]),
+            }
+            for r in csv.DictReader(file)
+        }
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Parse SKDR PDF reports into dengue.csv")
+    parser.add_argument(
+        "--incremental",
+        action="store_true",
+        help="Only parse SKDR periods not already present in dengue.csv and merge safely",
+    )
+    args = parser.parse_args()
+
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     reports = _discover_reports()
@@ -137,7 +161,15 @@ def main() -> None:
     if not reports:
         raise RuntimeError("No SKDR PDF reports found.")
 
-    all_rows: list[dict] = []
+    existing_rows = _load_existing_dengue(OUTPUT_PATH) if args.incremental else {}
+    existing_periods = {(yr, wk) for yr, wk, _ in existing_rows}
+    if args.incremental and existing_periods:
+        reports = [(p, yr, wk) for p, yr, wk in reports if (yr, wk) not in existing_periods]
+        if not reports:
+            print("All discovered SKDR PDF reports are already present in dengue.csv.")
+            return
+
+    all_rows: list[dict] = list(existing_rows.values())
     report_rows: list[dict] = []
 
     valid_count = 0
