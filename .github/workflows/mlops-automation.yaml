@@ -155,6 +155,7 @@ jobs:
           cp -f "${{ github.workspace }}/models/registry/model_metadata.json" "$PROD_DIR/models/registry/model_metadata.json" || true
 
           docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build --remove-orphans
+          docker image prune -f || true
           docker builder prune -af --filter "until=24h" || true
 
           for i in $(seq 1 18); do
