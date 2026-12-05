@@ -24,7 +24,7 @@ DEFAULT_MODEL_NAME = "DengueOutbreakForecaster"
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Evaluate champion dengue model against SLA performance thresholds (LK-08)"
+        description="Evaluate champion dengue model against SLA performance thresholds"
     )
     parser.add_argument(
         "--features",
@@ -144,7 +144,7 @@ def main() -> None:
         report["quality_gate"] = validation_result
 
         print("\n" + "=" * 65)
-        print("AUTOMATED QUALITY GATE VALIDATION (LK-08)")
+        print("AUTOMATED QUALITY GATE VALIDATION")
         print("=" * 65)
         print(f"{'Metric':<12} {'Actual':<10} {'Threshold':<12} {'Status':<10}")
         print("-" * 65)
@@ -193,7 +193,7 @@ def main() -> None:
                 metrics=metrics,
                 reason=(
                     f"Automated Quality Gate PASSED: R2={metrics['r2']:.4f} >= {args.min_r2}, "
-                    f"MAE={metrics['mae']:.2f} <= {args.max_mae}. Promoted to Staging via CI/CD (LK-08)."
+                    f"MAE={metrics['mae']:.2f} <= {args.max_mae}. Promoted to Staging via CI/CD."
                 ),
             )
             report["registry_promotion"] = promotion_result

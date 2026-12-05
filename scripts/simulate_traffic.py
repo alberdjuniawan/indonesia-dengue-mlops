@@ -1,4 +1,4 @@
-"""LK-11: Traffic & Data Drift Workload Simulator for 3-Replica MLflow Serving.
+"""Traffic & Data Drift Workload Simulator for 3-Replica MLflow Serving.
 
 Sends a two-phase workload to the load-balanced MLflow serving endpoint
 (`http://localhost:8080/invocations`):

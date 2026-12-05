@@ -1,10 +1,8 @@
-"""LK-07: Inference Readiness Verification Script.
+"""Inference Readiness Verification Script.
 
-Task Requirement (LK-7 step 5 - Verifikasi Inferensi):
-Load the model currently in the Production stage of the MLflow Model Registry
-programmatically via `mlflow.pyfunc.load_model` and prove that it can accept
-and score brand-new incoming feature batches instantly (simulating the live
-FastAPI inference service consumption pattern).
+Loads the model currently in the Production stage of the MLflow Model Registry
+programmatically via `mlflow.pyfunc.load_model` and validates end-to-end batch
+scoring latency, schema integrity, and risk-level classification.
 
 Checks performed:
 1. Resolve the Production model through three access paths:
@@ -207,7 +205,7 @@ def run_inference(model: Any, batch: pd.DataFrame, batch_size: int) -> dict[str,
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="LK-07 production inference readiness check")
+    parser = argparse.ArgumentParser(description="Production inference readiness check")
     parser.add_argument("--tracking-uri", default="sqlite:///mlflow.db")
     parser.add_argument("--features", type=Path, default=FEATURES_PATH)
     parser.add_argument("--batch-size", type=int, default=6, help="Provinces scored per batch")
@@ -215,7 +213,7 @@ def main() -> None:
     args = parser.parse_args()
 
     print("\n" + "=" * 96)
-    print("LK-07 INFERENCE READINESS VERIFICATION — Production Model from Model Registry")
+    print("INFERENCE READINESS VERIFICATION — Production Model from Model Registry")
     print("=" * 96)
 
     load_result = None
@@ -263,7 +261,6 @@ def main() -> None:
 
     report = {
         "generated_at": datetime.now(UTC).isoformat(),
-        "assignment": "LK-07",
         "status": "PASSED",
         "model_name": MODEL_NAME,
         "model_version": load_result["model_version"],

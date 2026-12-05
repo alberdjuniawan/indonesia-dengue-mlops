@@ -239,7 +239,7 @@ def register_champion_to_mlflow(
                 "task": "time_series_regression",
                 "disease": "dengue",
                 "coverage": "38_provinces",
-                "promoted_by": "LK-06_pipeline",
+                "promoted_by": "training_pipeline",
             },
         )
         logger.info(f"Registered model entry '{model_name}' created.")
@@ -252,7 +252,7 @@ def register_champion_to_mlflow(
         source=model_uri,
         run_id=run_id,
         description=(
-            f"Promoted Champion model ({champion_run['model_name']}) from LK-06 experiment suite. "
+            f"Promoted Champion model ({champion_run['model_name']}) from experiment suite. "
             f"Val MAE: {champion_run['val_metrics']['mae']:.2f}, "
             f"Test MAE: {champion_run['test_metrics']['mae']:.2f}, "
             f"Test R2: {champion_run['test_metrics']['r2']:.4f}"
@@ -319,7 +319,7 @@ def export_champion_metadata(
         version=str(model_version_num),
         metrics=champion_run["test_metrics"],
         feature_names=feature_names,
-        description=f"LK-06 Champion Model: {champion_run['model_name']}",
+        description=f"Champion Model: {champion_run['model_name']}",
     )
 
     # Save training report for DVC metric tracking
@@ -346,9 +346,9 @@ def run_experiment_suite(
     seed: int = 42,
     device: str = "auto",
 ) -> dict[str, Any]:
-    """Execute the full 5-run experimental matrix required by LK-06."""
+    """Execute the full multi-model experimental matrix."""
     print("=" * 80)
-    print("INDONESIA DENGUE MLOPS — LK-06 MLFLOW EXPERIMENT SUITE")
+    print("INDONESIA DENGUE MLOPS — MLFLOW EXPERIMENT SUITE")
     print(f"Tracking URI : {tracking_uri}")
     print(f"Experiment   : {experiment_name}")
     print(f"Features File: {features_path}")
@@ -423,7 +423,7 @@ def run_experiment_suite(
                 "sub_ridge_epochs": 620,
                 "seed": seed,
             },
-            "tags": {"tier": "ensemble", "strategy": "hybrid_lag_climate_tuned_lk08"},
+            "tags": {"tier": "ensemble", "strategy": "hybrid_lag_climate_tuned"},
         },
         {
             "run_name": "run_06_pytorch_temporal_mlp",
@@ -497,7 +497,7 @@ def run_experiment_suite(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="LK-06 MLflow Training, Experiment Tracking & Model Registry"
+        description="MLflow Training, Experiment Tracking & Model Registry"
     )
     parser.add_argument(
         "--features",
@@ -550,7 +550,7 @@ def main() -> None:
     args = parse_args()
 
     if not args.single_run:
-        # Full experimental suite (default for LK-06)
+        # Full experimental suite (default)
         run_experiment_suite(
             features_path=args.features,
             tracking_uri=args.tracking_uri,
