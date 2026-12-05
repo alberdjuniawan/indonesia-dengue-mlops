@@ -151,7 +151,7 @@ def test_promote_to_staging_workflow(tmp_path: Path) -> None:
 
 
 def test_quality_gate_defaults() -> None:
-    """Verify that default quality gate parameters align with LK-01 specifications."""
+    """Verify that default quality gate parameters align with production SLA thresholds."""
     assert DEFAULT_MIN_R2 == 0.80
     assert DEFAULT_MAX_MAE == 25.0
     assert DEFAULT_MAX_RMSE == 45.0
