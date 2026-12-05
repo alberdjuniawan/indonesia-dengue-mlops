@@ -12,10 +12,14 @@ services:
       - mlflow_db:/mlflow/db
       - ./mlruns:/mlflow/mlruns
       - mlflow_artifacts:/mlflow/artifacts
+    environment:
+      - MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false
+      - MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false
     command: >
       mlflow server
       --host 0.0.0.0
       --port 5000
+      --workers 1
       --allowed-hosts localhost:*,127.0.0.1:*,mlflow:*,mlflow:5000
       --backend-store-uri sqlite:////mlflow/db/mlflow.db
       --default-artifact-root /mlflow/artifacts
