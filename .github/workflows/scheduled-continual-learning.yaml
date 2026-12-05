@@ -1,0 +1,95 @@
+name: Scheduled Continual Learning (Weekly Cron)
+
+on:
+  schedule:
+    # Every Monday at 02:00 UTC (09:00 WIB), aligned with weekly SKDR release cadence
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+    inputs:
+      ingestion_source:
+        description: "Data ingestion source strategy"
+        type: choice
+        options: ["auto", "real", "synthetic", "none"]
+        default: "auto"
+      force_retrain:
+        description: "Force challenger retraining even if PSI is below threshold"
+        type: boolean
+        default: false
+      psi_threshold:
+        description: "PSI hard-trigger threshold"
+        type: string
+        default: "0.25"
+
+jobs:
+  continual-learning:
+    name: "Weekly Ingestion, Drift Detection & Continual Retraining"
+    runs-on: self-hosted
+    steps:
+      - name: Run closed-loop real ingestion & continual learning pipeline on prod
+        env:
+          BPS_API_KEY: ${{ secrets.BPS_API_KEY }}
+          CDSAPI_URL: ${{ secrets.CDSAPI_URL }}
+          CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
+        run: |
+          PROD_DIR="/home/dev/indonesia-dengue-mlops"
+          if [ ! -d "$PROD_DIR/.git" ]; then
+            git clone https://github.com/alberdjuniawan/indonesia-dengue-mlops.git "$PROD_DIR"
+          fi
+          cd "$PROD_DIR"
+
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force_retrain }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          SOURCE="${{ github.event.inputs.ingestion_source || 'auto' }}"
+          PSI="${{ github.event.inputs.psi_threshold || '0.25' }}"
+
+          if [ ! -f "data/processed/dengue.csv" ]; then
+            uv run python scripts/generate_dengue_data.py
+          fi
+          if [ ! -f "data/processed/weather_weekly.csv" ]; then
+            uv run python scripts/generate_weather_data.py
+          fi
+          if [ ! -f "data/features/features.csv" ]; then
+            uv run python scripts/build_features.py
+          fi
+
+          uv sync --dev
+          MLFLOW_DISABLE_AGENT_HINT=1 uv run python scripts/continual_pipeline.py \
+            --ingestion-source "$SOURCE" \
+            --psi-threshold "$PSI" \
+            --api-url http://127.0.0.1:8000 \
+            $FORCE_FLAG
+
+          cp -f models/registry/continual_learning_report.json "${{ github.workspace }}/continual_learning_report.json" 2>/dev/null || true
+
+      - name: Write Continual Learning Summary
+        if: always()
+        run: |
+          if [ -f "continual_learning_report.json" ]; then
+            python3 -c "
+          import json
+          rep = json.loads(open('continual_learning_report.json').read())
+          drift = rep.get('drift_assessment', {})
+          cov = drift.get('covariate_drift', {})
+          pred = drift.get('prediction_drift', {})
+          print('## Scheduled Continual Learning Report')
+          print(f'- **Action:** \`{rep.get(\"action\")}\`')
+          print(f'- **Drift Status:** \`{drift.get(\"status\")}\`')
+          print(f'- **Max Covariate PSI:** \`{cov.get(\"max_psi\")}\`')
+          print(f'- **Prediction PSI:** \`{pred.get(\"prediction_psi\")}\`')
+          print(f'- **Trigger Reasons:** {drift.get(\"trigger_reasons\")}')
+          gate = rep.get('champion_challenger_gate')
+          if gate:
+              print(f'- **Champion-Challenger Gate:** Approved=\`{gate.get(\"approved\")}\` (Incumbent MAE=\`{gate.get(\"incumbent_mae\")}\` vs Challenger MAE=\`{gate.get(\"challenger_mae\")}\`)')
+          " >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Upload continual learning report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: continual-learning-report
+          path: continual_learning_report.json
+          if-no-files-found: ignore
+          retention-days: 30
