@@ -66,8 +66,15 @@ def configure_mlflow(
 
     experiment = mlflow.get_experiment_by_name(experiment_name)
     if experiment is None:
+        artifact_location: str | None = None
+        if tracking_uri.startswith("sqlite:///"):
+            db_path = Path(tracking_uri.removeprefix("sqlite:///")).resolve()
+            artifact_dir = db_path.parent / "mlruns"
+            artifact_dir.mkdir(parents=True, exist_ok=True)
+            artifact_location = artifact_dir.as_uri()
         exp_id = mlflow.create_experiment(
             name=experiment_name,
+            artifact_location=artifact_location,
             tags={
                 "project": "indonesia-dengue-mlops",
                 "course": "MLOps",
