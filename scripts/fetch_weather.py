@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -91,6 +92,31 @@ def raw_archive_path(province: str, start: date, end: date) -> Path:
     return RAW_DIR / f"era5_land_timeseries_{safe_name}_{start.isoformat()}_{end.isoformat()}.zip"
 
 
+def _has_cds_credentials() -> bool:
+    return Path.home().joinpath(".cdsapirc").exists() or bool(os.getenv("CDSAPI_KEY"))
+
+
+def _cached_province_archives(province: str) -> list[Path]:
+    safe_name = province.upper().replace(" ", "_").replace("/", "_")
+    if not RAW_DIR.exists():
+        return []
+    return sorted(RAW_DIR.glob(f"era5_land_timeseries_{safe_name}_*.zip"))
+
+
+def _parse_archive_window(
+    archive_path: Path, start: date, end: date, province: str
+) -> pd.DataFrame:
+    hourly = parse_timeseries(archive_path)
+    expected_start = pd.Timestamp(start, tz="UTC")
+    expected_end = pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+    hourly = hourly[
+        (hourly["valid_time"] >= expected_start) & (hourly["valid_time"] <= expected_end)
+    ].copy()
+    if hourly.empty:
+        return pd.DataFrame()
+    return aggregate_hourly_to_weekly(hourly, province=province)
+
+
 def process_province(*, client: ERA5LandClient | None, province_point, start: date, end: date, skip_existing: bool) -> pd.DataFrame:  # fmt: skip
     province = province_point.province.upper()
     archive_path = raw_archive_path(province, start, end)
@@ -101,37 +127,67 @@ def process_province(*, client: ERA5LandClient | None, province_point, start: da
 
     if skip_existing and archive_path.exists():
         print("Using existing ERA5 archive...")
-    else:
-        if client is None:
-            client = ERA5LandClient()
-        print("Downloading ERA5-Land time-series...")
-        client.download_timeseries(
-            start=start,
-            end=end,
-            latitude=province_point.latitude,
-            longitude=province_point.longitude,
-            output_path=archive_path,
-        )
+        weekly = _parse_archive_window(archive_path, start, end, province)
+        if weekly.empty:
+            raise ValueError(f"No weather data for {province}")
+        print(f"Weekly rows: {len(weekly)}")
+        return weekly
+
+    cached_parts: list[pd.DataFrame] = []
+    max_cached_end: date | None = None
+    if skip_existing:
+        for cached_zip in _cached_province_archives(province):
+            print(f"Reusing cached archive: {cached_zip.name}")
+            part = _parse_archive_window(cached_zip, start, end, province)
+            if not part.empty:
+                cached_parts.append(part)
+                last_yr = int(part["year"].max())
+                last_wk = int(part[part["year"] == last_yr]["week"].max())
+                cached_end = date.fromisocalendar(last_yr, last_wk, 7)
+                if max_cached_end is None or cached_end > max_cached_end:
+                    max_cached_end = cached_end
+
+        if max_cached_end is not None and max_cached_end >= end:
+            weekly = combine_weekly(cached_parts)
+            print(f"Weekly rows (from cached archives): {len(weekly)}")
+            return weekly
+
+    fetch_start = (
+        max(start, max_cached_end + timedelta(days=1))
+        if (skip_existing and max_cached_end is not None)
+        else start
+    )
+    if skip_existing and not _has_cds_credentials():
+        if cached_parts:
+            weekly = combine_weekly(cached_parts)
+            print(
+                f"CDS credentials unavailable; returning {len(weekly)} cached rows up to {max_cached_end}."
+            )
+            return weekly
+        raise RuntimeError(f"No cached ERA5 archive for {province} and CDS credentials missing.")
+
+    if client is None:
+        client = ERA5LandClient()
+    tail_archive = raw_archive_path(province, fetch_start, end)
+    print(f"Downloading ERA5-Land time-series ({fetch_start.isoformat()} -> {end.isoformat()})...")
+    client.download_timeseries(
+        start=fetch_start,
+        end=end,
+        latitude=province_point.latitude,
+        longitude=province_point.longitude,
+        output_path=tail_archive,
+    )
 
     print("Parsing hourly data...")
+    tail_weekly = _parse_archive_window(tail_archive, fetch_start, end, province)
+    if not tail_weekly.empty:
+        cached_parts.append(tail_weekly)
 
-    hourly = parse_timeseries(archive_path)
-
-    expected_start = pd.Timestamp(start, tz="UTC")
-    expected_end = pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
-    hourly = hourly[
-        (hourly["valid_time"] >= expected_start) & (hourly["valid_time"] <= expected_end)
-    ].copy()
-
-    print(f"Hourly rows: {len(hourly)}")
-
-    if hourly.empty:
+    if not cached_parts:
         raise ValueError(f"No weather data for {province}")
 
-    weekly = aggregate_hourly_to_weekly(hourly, province=province)
-
+    weekly = combine_weekly(cached_parts)
     print(f"Weekly rows: {len(weekly)}")
-
     return weekly
 
 
@@ -168,6 +224,11 @@ def main() -> None:
         client = ERA5LandClient()
     weekly_parts: list[pd.DataFrame] = []
 
+    if args.skip_existing and WEEKLY_OUTPUT.exists():
+        existing_df = pd.read_csv(WEEKLY_OUTPUT)
+        if not existing_df.empty:
+            weekly_parts.append(existing_df)
+
     for point in province_points:
         try:
             weekly = process_province(
@@ -179,7 +240,9 @@ def main() -> None:
             )
         except Exception as exc:
             print(f"[{point.province}] failed: {type(exc).__name__}: {exc}")
-            raise
+            if not args.skip_existing or not WEEKLY_OUTPUT.exists():
+                raise
+            continue
         weekly_parts.append(weekly)
 
     weather_weekly = combine_weekly(weekly_parts)
