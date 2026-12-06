@@ -145,6 +145,17 @@ def _load_existing_dengue(path: Path) -> dict[tuple[int, int, str], dict]:
         }
 
 
+def _load_existing_report(path: Path) -> dict[tuple[int, int], dict]:
+    if not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8", newline="") as file:
+        return {
+            (int(r["year"]), int(r["week"])): dict(r)
+            for r in csv.DictReader(file)
+            if r.get("year") and r.get("week")
+        }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Parse SKDR PDF reports into dengue.csv")
     parser.add_argument(
@@ -162,6 +173,7 @@ def main() -> None:
         raise RuntimeError("No SKDR PDF reports found.")
 
     existing_rows = _load_existing_dengue(OUTPUT_PATH) if args.incremental else {}
+    existing_report = _load_existing_report(REPORT_PATH) if args.incremental else {}
     existing_periods = {(yr, wk) for yr, wk, _ in existing_rows}
     if args.incremental and existing_periods:
         reports = [(p, yr, wk) for p, yr, wk in reports if (yr, wk) not in existing_periods]
@@ -170,7 +182,7 @@ def main() -> None:
             return
 
     all_rows: list[dict] = list(existing_rows.values())
-    report_rows: list[dict] = []
+    report_map: dict[tuple[int, int], dict] = dict(existing_report)
 
     valid_count = 0
     failed_count = 0
@@ -224,26 +236,25 @@ def main() -> None:
                 f"{detail}"
             )
 
-        report_rows.append(
-            {
-                "year": year,
-                "week": week,
-                "report": pdf_path.name,
-                "page": (page_number if page_number is not None else ""),
-                "extraction_method": method,
-                "status": status,
-                "row_count": validation.get("row_count", 0),
-                "missing_provinces": missing,
-                "duplicate_provinces": duplicate,
-                "invalid_provinces": invalid,
-                "message": message,
-            }
-        )
+        report_map[(int(year), int(week))] = {
+            "year": year,
+            "week": week,
+            "report": pdf_path.name,
+            "page": (page_number if page_number is not None else ""),
+            "extraction_method": method,
+            "status": status,
+            "row_count": validation.get("row_count", 0),
+            "missing_provinces": missing,
+            "duplicate_provinces": duplicate,
+            "invalid_provinces": invalid,
+            "message": message,
+        }
 
     if not all_rows:
         raise RuntimeError("No valid dengue data extracted.")
 
     all_rows.sort(key=lambda row: (int(row["year"]), int(row["week"]), str(row["province"])))
+    report_rows = [report_map[k] for k in sorted(report_map)]
 
     with OUTPUT_PATH.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=["year", "week", "province", "cases"])
