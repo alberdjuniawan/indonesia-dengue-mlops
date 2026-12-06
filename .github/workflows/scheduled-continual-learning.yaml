@@ -59,9 +59,13 @@ jobs:
             uv run python scripts/build_features.py
           fi
 
+          MLFLOW_RUN_DIR="${HOME}/.cache/dengue-mlops-mlflow"
+          mkdir -p "${MLFLOW_RUN_DIR}/mlruns"
+
           MLFLOW_DISABLE_AGENT_HINT=1 uv run python scripts/continual_pipeline.py \
             --ingestion-source "$SOURCE" \
             --psi-threshold "$PSI" \
+            --tracking-uri "sqlite:///${MLFLOW_RUN_DIR}/mlflow.db" \
             --api-url http://127.0.0.1:8000 \
             $FORCE_FLAG
 
