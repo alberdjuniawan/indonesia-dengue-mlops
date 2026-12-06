@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import importlib.util
 import json
 import logging
@@ -61,6 +62,58 @@ def _has_bps_api_key() -> bool:
 
 def _has_ocr_stack() -> bool:
     return importlib.util.find_spec("paddleocr") is not None
+
+
+def _csv_max_period(path: Path) -> tuple[int, int] | None:
+    if not path.exists():
+        return None
+    latest: tuple[int, int] | None = None
+    with path.open("r", encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            yr = row.get("year")
+            wk = row.get("week")
+            if not yr or not wk:
+                continue
+            key = (int(yr), int(wk))
+            if latest is None or key > latest:
+                latest = key
+    return latest
+
+
+def _has_pending_skdr_pdfs(
+    raw_dir: Path = Path("data/raw/skdr"),
+    dengue_csv: Path = Path("data/processed/dengue.csv"),
+    report_csv: Path = Path("data/processed/dengue_ingestion_report.csv"),
+) -> bool:
+    if not raw_dir.exists():
+        return False
+    ingested_periods: set[tuple[int, int]] = set()
+    if dengue_csv.exists():
+        with dengue_csv.open("r", encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                if row.get("year") and row.get("week"):
+                    ingested_periods.add((int(row["year"]), int(row["week"])))
+    attempted_periods: set[tuple[int, int]] = set()
+    if report_csv.exists():
+        with report_csv.open("r", encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                if row.get("year") and row.get("week"):
+                    attempted_periods.add((int(row["year"]), int(row["week"])))
+    for year_dir in raw_dir.iterdir():
+        if not year_dir.is_dir():
+            continue
+        try:
+            yr = int(year_dir.name)
+        except ValueError:
+            continue
+        for pdf in year_dir.glob("M*.pdf"):
+            try:
+                wk = int(pdf.stem.upper().split("_")[0][1:])
+            except (IndexError, ValueError):
+                continue
+            if (yr, wk) not in ingested_periods and (yr, wk) not in attempted_periods:
+                return True
+    return False
 
 
 def run_automated_ingestion(
@@ -123,15 +176,16 @@ def run_automated_ingestion(
         report["skdr_download"] = {"status": "up_to_date", "latest_week": current_week}
 
     dengue_csv = Path("data/processed/dengue.csv")
-    if (newly_downloaded > 0 or not dengue_csv.exists()) and _has_ocr_stack():
+    has_pending_pdfs = _has_pending_skdr_pdfs(dengue_csv=dengue_csv)
+    if (newly_downloaded > 0 or has_pending_pdfs or not dengue_csv.exists()) and _has_ocr_stack():
         logger.info("Building dengue.csv from downloaded SKDR PDFs (text layer + OCR)...")
         cmd = [sys.executable, "scripts/build_dengue_dataset.py"]
         if dengue_csv.exists():
             cmd.append("--incremental")
         subprocess.run(cmd, check=True)
         report["skdr"] = "real_skdr_pdf_parsed"
-    elif newly_downloaded > 0 and not _has_ocr_stack():
-        msg = "New SKDR PDFs downloaded, but optional 'ocr' extra (paddleocr) is not installed."
+    elif (newly_downloaded > 0 or has_pending_pdfs) and not _has_ocr_stack():
+        msg = "SKDR PDFs pending parsing, but optional 'ocr' extra (paddleocr) is not installed."
         if source_mode == "real":
             raise RuntimeError(msg)
         logger.warning(f"{msg} Keeping existing {dengue_csv}.")
@@ -172,7 +226,14 @@ def run_automated_ingestion(
 
     era5_dir = Path("data/raw/weather/era5")
     has_cached_era5 = era5_dir.exists() and any(era5_dir.glob("*.zip"))
-    if _has_cds_credentials() or (has_cached_era5 and not weather_csv.exists()):
+    dengue_max = _csv_max_period(dengue_csv)
+    weather_max = _csv_max_period(weather_csv)
+    weather_needs_update = not weather_csv.exists() or (
+        dengue_max is not None and (weather_max is None or dengue_max > weather_max)
+    )
+    if (_has_cds_credentials() and weather_needs_update) or (
+        has_cached_era5 and weather_needs_update
+    ):
         try:
             subprocess.run(
                 [sys.executable, "scripts/fetch_weather.py", "--skip-existing"], check=True
