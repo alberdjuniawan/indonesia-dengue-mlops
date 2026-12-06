@@ -75,9 +75,11 @@ data/features/*
 # Model artifacts
 models/checkpoints/*
 models/registry/*
+models/mlflow_serving_model/
 
 !models/checkpoints/.gitkeep
 !models/registry/.gitkeep
+!models/registry/champion_model.json
 !models/registry/champion_metadata.json
 !models/registry/model_metadata.json
 !models/registry/production_model.yaml

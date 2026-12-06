@@ -14,7 +14,7 @@ CHAMPION_MODEL_FILE = REGISTRY_DIR / "champion_model.json"
 CHAMPION_METADATA_FILE = REGISTRY_DIR / "model_metadata.json"
 STAGE_TRANSITION_LOG_FILE = REGISTRY_DIR / "stage_transition_log.json"
 
-# Production Quality Gate SLA Thresholds (LK-01 & MLOps Standards)
+# Production Quality Gate SLA Thresholds
 DEFAULT_MIN_R2: float = 0.80
 DEFAULT_MAX_MAE: float = 25.0
 DEFAULT_MAX_RMSE: float = 45.0
@@ -48,6 +48,7 @@ def register_champion(
     feature_names: list[str],
     description: str = "Production Dengue Forecast Model",
     registry_dir: Path = REGISTRY_DIR,
+    checkpoints_dir: Path | None = None,
 ) -> tuple[Path, Path]:
     registry_dir.mkdir(parents=True, exist_ok=True)
     champion_model_file = registry_dir / "champion_model.json"
@@ -70,8 +71,13 @@ def register_champion(
     }
     champion_metadata_file.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
-    # Also save as checkpoint
-    save_checkpoint(model, version, metrics, feature_names)
+    # Also save as checkpoint (isolate under registry_dir when overridden, e.g., in tests)
+    target_checkpoints_dir = (
+        checkpoints_dir
+        if checkpoints_dir is not None
+        else (CHECKPOINTS_DIR if registry_dir == REGISTRY_DIR else registry_dir / "checkpoints")
+    )
+    save_checkpoint(model, version, metrics, feature_names, checkpoints_dir=target_checkpoints_dir)
 
     return champion_model_file, champion_metadata_file
 
@@ -164,8 +170,8 @@ def promote_to_staging(
     model_name: str,
     version: str | int,
     tracking_uri: str = "sqlite:///mlflow.db",
-    reason: str = "Promoted to Staging via automated quality gate validation (LK-08)",
-    actor: str = "GitHub Actions (mlops-automation.yaml) on Host beto",
+    reason: str = "Promoted to Staging via automated quality gate validation",
+    actor: str = "GitHub Actions (mlops-automation.yaml)",
     metrics: dict[str, float] | None = None,
     log_file: Path = STAGE_TRANSITION_LOG_FILE,
 ) -> dict[str, Any]:

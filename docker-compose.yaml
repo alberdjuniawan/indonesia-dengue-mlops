@@ -7,17 +7,21 @@ services:
     container_name: dengue-ml-mlflow
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      - "${MLFLOW_PORT:-5000}:5000"
     volumes:
-      - ./mlflow.db:/mlflow/mlflow.db
+      - mlflow_db:/mlflow/db
       - ./mlruns:/mlflow/mlruns
       - mlflow_artifacts:/mlflow/artifacts
+    environment:
+      - MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false
+      - MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false
     command: >
       mlflow server
       --host 0.0.0.0
       --port 5000
+      --workers 1
       --allowed-hosts localhost:*,127.0.0.1:*,mlflow:*,mlflow:5000
-      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --backend-store-uri sqlite:////mlflow/db/mlflow.db
       --default-artifact-root /mlflow/artifacts
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
@@ -36,7 +40,7 @@ services:
     container_name: dengue-ml-api
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:8000"
     environment:
       - PORT=8000
       - WORKERS=4
@@ -62,12 +66,14 @@ services:
     container_name: dengue-ml-prometheus
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     depends_on:
       api:
+        condition: service_healthy
+      mlflow-serving:
         condition: service_healthy
     networks:
       - dengue-network
@@ -77,16 +83,59 @@ services:
     container_name: dengue-ml-grafana
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${GRAFANA_PORT:-3000}:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin
       - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/dengue-mlops-observability.json
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       prometheus:
         condition: service_started
+    networks:
+      - dengue-network
+
+  mlflow-serving:
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow-serving
+    image: indonesia-dengue-mlops/mlflow-serving:latest
+    restart: unless-stopped
+    environment:
+      - MLFLOW_MODELS_WORKERS=1
+    ports:
+      - "8080"
+    deploy:
+      replicas: 3
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - dengue-network
+
+  mlflow-lb:
+    image: nginx:1.27-alpine
+    container_name: dengue-ml-lb
+    restart: unless-stopped
+    ports:
+      - "${MLFLOW_LB_PORT:-8080}:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      mlflow-serving:
+        condition: service_healthy
     networks:
       - dengue-network
 
@@ -96,6 +145,8 @@ networks:
     driver: bridge
 
 volumes:
+  mlflow_db:
+    name: dengue_mlflow_db
   mlflow_artifacts:
     name: dengue_mlflow_artifacts
   prometheus_data:

@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Interactive forecast instrument for weekly dengue case inference across 38 Indonesian provinces."
+    />
+    <title>Indonesia Dengue Forecast Console</title>
+    <link rel="icon" type="image/png" href="/static/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <div class="brand-mark">
+            <img
+              src="/static/logo.png"
+              alt="Indonesia Dengue Forecast emblem"
+              width="36"
+              height="36"
+            />
+          </div>
+          <span class="brand-title">Indonesia Dengue Forecast</span>
+        </div>
+
+        <div class="topbar-meta">
+          <span id="model-status-readout" class="status-readout" aria-live="polite">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5" />
+              <path
+                d="M5.5 8.2L7.2 9.9L10.7 6.3"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span id="model-status-text">Checking model registry</span>
+          </span>
+
+          <button
+            id="motion-toggle"
+            type="button"
+            class="key key--sm"
+            aria-pressed="false"
+            title="Toggle background field animation"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M2 8C4 4.5 6 4.5 8 8C10 11.5 12 11.5 14 8"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+              />
+            </svg>
+            <span id="motion-toggle-label">Motion on</span>
+          </button>
+
+          <a class="key key--sm" href="/docs" target="_blank" rel="noopener">OpenAPI docs</a>
+        </div>
+      </div>
+    </header>
+
+    <section class="field-stage" aria-label="Forecast instrument header">
+      <canvas id="ascii-field" class="field-canvas" aria-hidden="true"></canvas>
+      <div class="container stage-inner">
+        <div class="stage-title-group">
+          <h1>Weekly dengue case inference</h1>
+          <p class="stage-subtitle">
+            Score 38 Indonesian provinces against the active champion regressor using surveillance
+            lags, climate covariates, and population incidence.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <main class="container workspace">
+      <div class="tray-bar">
+        <div class="tray" role="tablist" aria-label="Inference workspace mode">
+          <button
+            id="tab-single"
+            type="button"
+            role="tab"
+            class="tray-key"
+            aria-selected="true"
+            aria-controls="panel-single"
+            data-view="single"
+          >
+            Single forecast
+          </button>
+          <button
+            id="tab-batch"
+            type="button"
+            role="tab"
+            class="tray-key"
+            aria-selected="false"
+            aria-controls="panel-batch"
+            data-view="batch"
+          >
+            38-province sweep
+          </button>
+          <button
+            id="tab-feedback"
+            type="button"
+            role="tab"
+            class="tray-key"
+            aria-selected="false"
+            aria-controls="panel-feedback"
+            data-view="feedback"
+          >
+            Feedback & drift
+          </button>
+        </div>
+      </div>
+
+      <div id="global-error" class="error-banner" hidden role="alert">
+        <span id="global-error-text"></span>
+        <button id="global-error-dismiss" type="button" class="key key--sm">Dismiss</button>
+      </div>
+
+      <!-- VIEW 1: SINGLE PROVINCE INFERENCE -->
+      <section
+        id="panel-single"
+        class="view-panel"
+        role="tabpanel"
+        aria-labelledby="tab-single"
+      >
+        <div class="split-grid">
+          <form id="predict-form" class="cut" novalidate>
+            <div class="panel-head">
+              <h2>Input parameters</h2>
+              <span id="baseline-source-note" class="stat-label">Loading province baselines</span>
+            </div>
+
+            <div class="panel-body">
+              <div class="form-grid">
+                <div class="field field--full">
+                  <label class="field-label" for="input-province">Province (38 Kemenkes regions)</label>
+                  <select id="input-province" name="province" class="select" required>
+                    <option value="JAWA BARAT">JAWA BARAT</option>
+                  </select>
+                  <span id="hint-province" class="field-hint">
+                    Selecting a province loads its latest recorded surveillance week.
+                  </span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="input-year">Target year</label>
+                  <input
+                    id="input-year"
+                    name="year"
+                    type="number"
+                    min="2020"
+                    max="2030"
+                    step="1"
+                    value="2026"
+                    class="input input--mono"
+                    aria-describedby="hint-year"
+                    required
+                  />
+                  <span id="hint-year" class="field-hint">Valid range: 2020 to 2030.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="input-week">Target ISO week</label>
+                  <input
+                    id="input-week"
+                    name="week"
+                    type="number"
+                    min="1"
+                    max="53"
+                    step="1"
+                    value="14"
+                    class="input input--mono"
+                    aria-describedby="hint-week"
+                    required
+                  />
+                  <span id="hint-week" class="field-hint">Epidemiological week 1 to 53.</span>
+                </div>
+              </div>
+
+              <hr class="section-divider" />
+              <div class="subsection-title">Surveillance case history (past 4 weeks)</div>
+
+              <div class="form-grid">
+                <div class="field">
+                  <label class="field-label" for="input-lag-1">Cases lag 1 (last week)</label>
+                  <input
+                    id="input-lag-1"
+                    name="cases_lag_1"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value="650"
+                    class="input input--mono"
+                    aria-describedby="hint-lag-1"
+                    required
+                  />
+                  <span id="hint-lag-1" class="field-hint">Non-negative case count.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="input-lag-2">Cases lag 2</label>
+                  <input
+                    id="input-lag-2"
+                    name="cases_lag_2"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value="620"
+                    class="input input--mono"
+                    aria-describedby="hint-lag-2"
+                  />
+                  <span id="hint-lag-2" class="field-hint">Two weeks prior.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="input-lag-3">Cases lag 3</label>
+                  <input
+                    id="input-lag-3"
+                    name="cases_lag_3"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value="580"
+                    class="input input--mono"
+                    aria-describedby="hint-lag-3"
+                  />
+                  <span id="hint-lag-3" class="field-hint">Three weeks prior.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="input-lag-4">Cases lag 4</label>
+                  <input
+                    id="input-lag-4"
+                    name="cases_lag_4"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value="510"
+                    class="input input--mono"
+                    aria-describedby="hint-lag-4"
+                  />
+                  <span id="hint-lag-4" class="field-hint">Four weeks prior.</span>
+                </div>
+              </div>
+
+              <hr class="section-divider" />
+              <div class="subsection-title">Climate covariates (ERA5-Land lagged)</div>
+
+              <div class="form-grid">
+                <div class="field">
+                  <label class="field-label" for="input-temp">Mean temperature (C)</label>
+                  <input
+                    id="input-temp"
+                    name="temp_mean_lag_1"
+                    type="number"
+                    step="0.1"
+                    value="26.8"
+                    class="input input--mono"
+                    aria-describedby="hint-temp"
+                  />
+                  <span id="hint-temp" class="field-hint">Lag-1 weekly mean air temp.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="input-humidity">Relative humidity (%)</label>
+                  <input
+                    id="input-humidity"
+                    name="humidity_mean_lag_1"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value="82.0"
+                    class="input input--mono"
+                    aria-describedby="hint-humidity"
+                  />
+                  <span id="hint-humidity" class="field-hint">0 to 100 percent.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="input-rain">Weekly rainfall (mm)</label>
+                  <input
+                    id="input-rain"
+                    name="rainfall_sum_lag_1"
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value="110.5"
+                    class="input input--mono"
+                    aria-describedby="hint-rain"
+                  />
+                  <span id="hint-rain" class="field-hint">Cumulative weekly precipitation.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="input-wind">Wind speed (m/s)</label>
+                  <input
+                    id="input-wind"
+                    name="wind_speed_lag_1"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value="2.1"
+                    class="input input--mono"
+                    aria-describedby="hint-wind"
+                  />
+                  <span id="hint-wind" class="field-hint">10m weekly mean wind speed.</span>
+                </div>
+              </div>
+
+              <div class="preset-row">
+                <div class="preset-group" aria-label="Scenario presets">
+                  <button id="preset-baseline" type="button" class="key key--sm">
+                    Reset baseline
+                  </button>
+                  <button id="preset-surge" type="button" class="key key--sm">
+                    +30% surge
+                  </button>
+                  <button id="preset-monsoon" type="button" class="key key--sm">
+                    Heavy monsoon
+                  </button>
+                </div>
+
+                <button id="submit-predict" type="submit" class="key key--primary">
+                  <span id="submit-predict-label">Run forecast</span>
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <div class="stack">
+            <article class="cut" aria-live="polite">
+              <div class="panel-head">
+                <h2>Forecast readout</h2>
+                <span id="readout-period" class="readout-period">Year 2026 Week 14</span>
+              </div>
+
+              <div class="panel-body">
+                <div class="readout-header">
+                  <span id="readout-province" class="readout-place">JAWA BARAT</span>
+                  <span id="readout-risk" class="risk-badge">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <rect
+                        x="2"
+                        y="2"
+                        width="12"
+                        height="12"
+                        rx="2"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                      />
+                      <path
+                        d="M5 8H11"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linecap="round"
+                      />
+                    </svg>
+                    <span id="readout-risk-text">Awaiting inference</span>
+                  </span>
+                </div>
+
+                <div class="hero-figure-row">
+                  <div class="hero-figure-wrap">
+                    <span id="readout-cases" class="hero-figure">--</span>
+                    <span class="hero-unit">predicted cases</span>
+                  </div>
+
+                  <div
+                    id="specimen-stage"
+                    class="specimen-stage"
+                    title="DENV viral envelope & Aedes vector telemetry"
+                    aria-hidden="true"
+                  >
+                    <svg width="96" height="96" viewBox="0 0 96 96" fill="none">
+                      <circle
+                        class="specimen-pulse"
+                        cx="48"
+                        cy="48"
+                        r="34"
+                        stroke="currentColor"
+                        stroke-width="1"
+                        opacity="0.45"
+                      />
+                      <g class="specimen-ring">
+                        <circle
+                          cx="48"
+                          cy="48"
+                          r="29"
+                          stroke="currentColor"
+                          stroke-width="1.1"
+                          stroke-dasharray="3 4"
+                          opacity="0.6"
+                        />
+                        <path
+                          d="M48 12V19M48 77V84M12 48H19M77 48H84M22.5 22.5L27.5 27.5M68.5 68.5L73.5 73.5M73.5 22.5L68.5 27.5M27.5 68.5L22.5 73.5"
+                          stroke="currentColor"
+                          stroke-width="1.4"
+                          stroke-linecap="round"
+                        />
+                        <circle cx="48" cy="11" r="2" fill="currentColor" />
+                        <circle cx="48" cy="85" r="2" fill="currentColor" />
+                        <circle cx="11" cy="48" r="2" fill="currentColor" />
+                        <circle cx="85" cy="48" r="2" fill="currentColor" />
+                        <circle cx="21.8" cy="21.8" r="1.7" fill="currentColor" />
+                        <circle cx="74.2" cy="74.2" r="1.7" fill="currentColor" />
+                        <circle cx="74.2" cy="21.8" r="1.7" fill="currentColor" />
+                        <circle cx="21.8" cy="74.2" r="1.7" fill="currentColor" />
+                      </g>
+                      <!-- Aedes aegypti vector silhouette (natural dorsal flight curves) -->
+                      <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                        <!-- Proboscis, antennae & head -->
+                        <path d="M48 30.5V21.5" stroke-width="1.15" />
+                        <path d="M46.5 31.5Q43.5 27 42 24.5" stroke-width="0.95" />
+                        <path d="M49.5 31.5Q52.5 27 54 24.5" stroke-width="0.95" />
+                        <circle cx="48" cy="33.5" r="2.1" fill="currentColor" />
+                        <!-- Thorax & tapered banded abdomen -->
+                        <ellipse cx="48" cy="40.5" rx="3.1" ry="4.4" fill="currentColor" />
+                        <path
+                          d="M45.8 45.2C45.3 51.5 46.2 59.5 48 64.5C49.8 59.5 50.7 51.5 50.2 45.2Z"
+                          fill="currentColor"
+                          fill-opacity="0.88"
+                          stroke-width="0.8"
+                        />
+                        <!-- Swept-back airfoil wings -->
+                        <path
+                          class="mosquito-wing-left"
+                          d="M46 40C39 39 31 45 31.5 52C32 56.5 38.5 54.5 45.8 43.8Z"
+                          fill="currentColor"
+                          fill-opacity="0.16"
+                          stroke-width="1.1"
+                        />
+                        <path
+                          class="mosquito-wing-right"
+                          d="M50 40C57 39 65 45 64.5 52C64 56.5 57.5 54.5 50.2 43.8Z"
+                          fill="currentColor"
+                          fill-opacity="0.16"
+                          stroke-width="1.1"
+                        />
+                        <!-- Natural curved fore, mid, and trailing hind legs -->
+                        <path d="M45.5 37.5Q40 34 38 30.5Q36.5 28 34.5 27" stroke-width="1" />
+                        <path d="M50.5 37.5Q56 34 58 30.5Q59.5 28 61.5 27" stroke-width="1" />
+                        <path d="M45 41.5Q37 41.5 33.5 46.5Q31 50.5 28.5 53.5" stroke-width="1" />
+                        <path d="M51 41.5Q59 41.5 62.5 46.5Q65 50.5 67.5 53.5" stroke-width="1" />
+                        <path d="M45.8 44.5Q38 52 36.5 61.5Q35.8 66.5 38.5 71" stroke-width="1" />
+                        <path d="M50.2 44.5Q58 52 59.5 61.5Q60.2 66.5 57.5 71" stroke-width="1" />
+                      </g>
+                    </svg>
+                  </div>
+                </div>
+
+                <div class="meter-block">
+                  <div id="meter-cells" class="meter-cells" aria-hidden="true"></div>
+                  <div class="meter-scale">
+                    <span>0</span>
+                    <span>Low &lt; 25</span>
+                    <span>Watch 25 to 75</span>
+                    <span>Alert &gt; 75</span>
+                    <span>500+</span>
+                  </div>
+                </div>
+
+                <div class="spark-block" aria-label="4-week lag and forecast trajectory">
+                  <div class="spark-head">
+                    <span class="stat-label">5-week trajectory (4 observed lags to forecast)</span>
+                    <span id="spark-delta" class="readout-period">--</span>
+                  </div>
+                  <svg id="spark-svg" class="spark-svg" viewBox="0 0 360 76" aria-hidden="true">
+                    <line class="spark-grid" x1="0" y1="12" x2="360" y2="12" />
+                    <line class="spark-grid" x1="0" y1="40" x2="360" y2="40" />
+                    <line class="spark-grid" x1="0" y1="68" x2="360" y2="68" />
+                    <polygon id="spark-area" class="spark-area" points="0,68 360,68" />
+                    <polyline id="spark-line" class="spark-line" points="" />
+                    <g id="spark-dots"></g>
+                  </svg>
+                  <div class="spark-axis">
+                    <span>W-4</span>
+                    <span>W-3</span>
+                    <span>W-2</span>
+                    <span>W-1</span>
+                    <span>Target W</span>
+                  </div>
+                </div>
+
+                <div class="stat-row">
+                  <div class="stat-cell">
+                    <span class="stat-label">Incidence per 100k</span>
+                    <span id="stat-incidence" class="stat-value">--</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-label">Inference latency</span>
+                    <span id="stat-latency" class="stat-value">--</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-label">Model version</span>
+                    <span id="stat-version" class="stat-value">--</span>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <section class="cut graphite" aria-label="API payload and response inspector">
+              <div class="graphite-bar">
+                <div class="inspector-tabs" role="tablist" aria-label="Inspector format">
+                  <button
+                    id="insp-tab-res"
+                    type="button"
+                    role="tab"
+                    class="inspector-tab"
+                    aria-selected="true"
+                    data-insp="response"
+                  >
+                    Response JSON
+                  </button>
+                  <button
+                    id="insp-tab-req"
+                    type="button"
+                    role="tab"
+                    class="inspector-tab"
+                    aria-selected="false"
+                    data-insp="request"
+                  >
+                    Request JSON
+                  </button>
+                  <button
+                    id="insp-tab-curl"
+                    type="button"
+                    role="tab"
+                    class="inspector-tab"
+                    aria-selected="false"
+                    data-insp="curl"
+                  >
+                    cURL
+                  </button>
+                </div>
+
+                <button id="copy-inspector" type="button" class="key key--sm key--graphite">
+                  <span id="copy-inspector-label">Copy</span>
+                </button>
+              </div>
+
+              <pre id="inspector-code" class="code-view"><code>// Run a forecast to inspect the live response payload.</code></pre>
+
+              <div class="graphite-foot">
+                <span id="inspector-endpoint">POST /v1/predict</span>
+                <span id="inspector-status">Ready</span>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: 38-PROVINCE BATCH SWEEP -->
+      <section
+        id="panel-batch"
+        class="view-panel"
+        role="tabpanel"
+        aria-labelledby="tab-batch"
+        hidden
+      >
+        <div class="cut">
+          <div class="toolbar">
+            <div class="toolbar-controls">
+              <button id="run-batch" type="button" class="key key--primary">
+                <span id="run-batch-label">Score all 38 provinces</span>
+              </button>
+
+              <div class="field">
+                <label class="visually-hidden" for="batch-search">Filter province</label>
+                <input
+                  id="batch-search"
+                  type="search"
+                  placeholder="Filter province name..."
+                  class="input"
+                />
+              </div>
+
+              <div class="field">
+                <label class="visually-hidden" for="batch-sort">Sort provinces</label>
+                <select id="batch-sort" class="select">
+                  <option value="cases-desc">Highest predicted cases</option>
+                  <option value="incidence-desc">Highest incidence per 100k</option>
+                  <option value="province-asc">Province A to Z</option>
+                </select>
+              </div>
+            </div>
+
+            <span id="batch-summary" class="readout-period">38 provinces ready</span>
+          </div>
+
+          <div id="batch-loading" class="panel-body" hidden>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+          </div>
+
+          <div id="batch-empty" class="state-box">
+            <h3>No batch sweep executed yet</h3>
+            <p class="stage-subtitle">
+              Run a single batch request across all 38 Indonesian provinces using their latest
+              surveillance and climate baselines.
+            </p>
+            <button id="run-batch-empty" type="button" class="key key--primary">
+              Run 38-province sweep
+            </button>
+          </div>
+
+          <div id="batch-error" class="state-box state-box--error" hidden>
+            <h3>Batch inference failed</h3>
+            <p id="batch-error-msg" class="stage-subtitle"></p>
+            <button id="run-batch-retry" type="button" class="key">Try again</button>
+          </div>
+
+          <div id="batch-table-wrap" class="table-wrap" hidden>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Province</th>
+                  <th scope="col" class="num">Target week</th>
+                  <th scope="col" class="num">Lag 1 cases</th>
+                  <th scope="col" class="num">Predicted cases</th>
+                  <th scope="col">Scale</th>
+                  <th scope="col" class="num">Incidence / 100k</th>
+                  <th scope="col">Risk level</th>
+                </tr>
+              </thead>
+              <tbody id="batch-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: FEEDBACK & DRIFT MONITORING -->
+      <section
+        id="panel-feedback"
+        class="view-panel"
+        role="tabpanel"
+        aria-labelledby="tab-feedback"
+        hidden
+      >
+        <div class="split-grid">
+          <form id="feedback-form" class="cut" novalidate>
+            <div class="panel-head">
+              <h2>Ingest ground truth observation</h2>
+              <span class="stat-label">POST /v1/feedback</span>
+            </div>
+            <div class="panel-body">
+              <div class="form-grid">
+                <div class="field field--full">
+                  <label class="field-label" for="fb-province">Province</label>
+                  <select id="fb-province" name="province" class="select"></select>
+                  <span class="field-hint">Province where actual cases were reported.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="fb-year">Year</label>
+                  <input
+                    id="fb-year"
+                    name="year"
+                    type="number"
+                    min="2020"
+                    max="2030"
+                    value="2026"
+                    class="input input--mono"
+                  />
+                  <span class="field-hint">Observation year.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="fb-week">ISO week</label>
+                  <input
+                    id="fb-week"
+                    name="week"
+                    type="number"
+                    min="1"
+                    max="53"
+                    value="14"
+                    class="input input--mono"
+                  />
+                  <span class="field-hint">Observation week.</span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="fb-predicted">Predicted cases</label>
+                  <input
+                    id="fb-predicted"
+                    name="predicted_cases"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value="612.49"
+                    class="input input--mono"
+                    aria-describedby="hint-fb-predicted"
+                    required
+                  />
+                  <span id="hint-fb-predicted" class="field-hint">
+                    Auto-filled from your latest forecast.
+                  </span>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="fb-actual">Actual observed cases</label>
+                  <input
+                    id="fb-actual"
+                    name="actual_cases"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value="625"
+                    class="input input--mono"
+                    aria-describedby="hint-fb-actual"
+                    required
+                  />
+                  <span id="hint-fb-actual" class="field-hint">
+                    Confirmed weekly SKDR cases.
+                  </span>
+                </div>
+              </div>
+
+              <div class="preset-row">
+                <span id="fb-status-msg" class="field-hint" aria-live="polite"></span>
+                <button id="submit-feedback" type="submit" class="key key--primary">
+                  <span id="submit-feedback-label">Record observation</span>
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <div class="stack">
+            <article class="cut" aria-live="polite">
+              <div class="panel-head">
+                <h2>Online performance monitor</h2>
+                <button id="refresh-perf" type="button" class="key key--sm">Refresh</button>
+              </div>
+              <div class="panel-body">
+                <div class="stat-row">
+                  <div class="stat-cell">
+                    <span class="stat-label">Feedback samples</span>
+                    <span id="perf-samples" class="stat-value">0</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-label">Rolling MAE</span>
+                    <span id="perf-mae" class="stat-value">0.000</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-label">Rolling RMSE</span>
+                    <span id="perf-rmse" class="stat-value">0.000</span>
+                  </div>
+                </div>
+
+                <div class="stat-row">
+                  <div class="stat-cell">
+                    <span class="stat-label">Degradation ratio</span>
+                    <span id="perf-degradation" class="stat-value">0.0000</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-label">Alert status</span>
+                    <span id="perf-alert" class="stat-value">Normal</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-label">Champion Test R2</span>
+                    <span id="perf-r2" class="stat-value">--</span>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <section class="cut graphite">
+              <div class="graphite-bar">
+                <span class="stat-label">Scheduled drift & continual status</span>
+                <span class="readout-period">GET /v1/monitoring/continual-status</span>
+              </div>
+              <pre id="ops-summary" class="code-view"><code>Loading continual learning audit status...</code></pre>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

@@ -1,10 +1,9 @@
-name: MLOps End-to-End Pipeline Automation (LK-08)
+name: MLOps End-to-End Pipeline
 
 on:
   push:
     branches:
       - main
-      - feat/pipeline-automation
       - 'feat/**'
   pull_request:
     branches:
@@ -12,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       force_retrain:
-        description: 'Force full retrain regardless of cache'
+        description: "Force full retrain regardless of cache"
         required: false
-        default: 'true'
+        default: "true"
         type: boolean
 
 concurrency:
@@ -23,8 +22,8 @@ concurrency:
 
 jobs:
   test:
-    name: "Tahap 1: Automated Testing & Code Integrity"
-    runs-on: [self-hosted]
+    name: "Stage 1: Automated Testing & Code Integrity"
+    runs-on: self-hosted
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -47,12 +46,15 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Run Pytest test suite
+        env:
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
         run: uv run pytest -v --durations=10
 
   pipeline:
-    name: "Tahap 2-4: Training, Quality Gate & Staging Registry"
+    name: "Stage 2-4: Training, Quality Gate & Staging Registry"
     needs: test
-    runs-on: [self-hosted]
+    runs-on: self-hosted
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -68,83 +70,55 @@ jobs:
       - name: Install dependencies
         run: uv sync --dev
 
-      - name: Prepare DVC-versioned dataset
+      - name: Prepare dataset
         run: |
-          echo "========================================================"
-          echo "DVC Data Verification & Lineage Synchronization"
-          echo "========================================================"
-          uv run dvc pull data/raw/dengue_raw.csv.dvc || true
-
           if [ ! -f "data/processed/dengue.csv" ]; then
-            if [ -f "data/raw/dengue_raw.csv" ]; then
-              echo "Processing DVC raw dataset to clean modeling dataset..."
-              uv run python scripts/ingest_data.py --mode continual || uv run python scripts/generate_dengue_data.py
-            else
-              echo "Generating dengue surveillance dataset..."
-              uv run python scripts/generate_dengue_data.py
-            fi
+            uv run python scripts/generate_dengue_data.py
           fi
-
           if [ ! -f "data/processed/weather_weekly.csv" ]; then
-            echo "Generating processed weather dataset..."
             uv run python scripts/generate_weather_data.py
           fi
-
           if [ ! -f "data/features/features.csv" ]; then
-            echo "Building features from processed data..."
             uv run python scripts/build_features.py
           fi
-          echo "Dataset verified: $(wc -l < data/features/features.csv) samples ready."
+          echo "Dataset verified: $(wc -l < data/features/features.csv) rows ready."
 
-      - name: "Tahap 2: Automated Training (LK-06)"
+      - name: "Stage 2: Automated Training"
         run: |
-          echo "========================================================"
-          echo "Starting Automated Model Training (train.py)"
-          echo "========================================================"
-          if [ -d mlflow.db ]; then
-            sudo -n rm -rf mlflow.db || rm -rf mlflow.db
-          fi
-          uv run python train.py --experiment-name dengue-weekly-forecasting --device cpu
+          MLFLOW_DISABLE_AGENT_HINT=1 uv run python train.py --experiment-name dengue-weekly-forecasting --device cpu
 
-      - name: "Tahap 3 & 4: Model Evaluation, Quality Gate & Staging Registry Promotion"
+      - name: "Stage 3 & 4: Model Evaluation, Quality Gate & Staging Promotion"
         run: |
-          echo "========================================================"
-          echo "Evaluating Model & Validating against SLA Thresholds"
-          echo "========================================================"
-          uv run python scripts/evaluate.py --validate --promote-staging --min-r2 0.80 --max-mae 25.0
+          MLFLOW_DISABLE_AGENT_HINT=1 uv run python scripts/evaluate.py --validate --promote-staging --min-r2 0.80 --max-mae 25.0
+
+      - name: "Stage 4b: Export MLflow Serving Model"
+        run: |
+          MLFLOW_DISABLE_AGENT_HINT=1 uv run python scripts/export_serving_model.py --output models/mlflow_serving_model
 
       - name: Generate Workflow Summary
         if: always()
         run: |
-          echo "## 🚀 MLOps Pipeline Automation Execution Report (LK-08)" >> $GITHUB_STEP_SUMMARY
+          echo "## MLOps Pipeline Execution Report" >> $GITHUB_STEP_SUMMARY
           echo "**Trigger Source:** \`${{ github.event_name }}\` on ref \`${{ github.ref }}\`" >> $GITHUB_STEP_SUMMARY
           echo "**Commit SHA:** \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Runner Host:** Host beto (\`self-hosted\`)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
           if [ -f "models/evaluation_report.json" ]; then
-            echo "### 📊 Quality Gate & Evaluation Summary" >> $GITHUB_STEP_SUMMARY
-            uv run python -c "
+            echo "### Quality Gate & Evaluation Summary" >> $GITHUB_STEP_SUMMARY
+            python3 -c "
           import json
           report = json.loads(open('models/evaluation_report.json').read())
           metrics = report.get('overall_metrics', {})
           gate = report.get('quality_gate', {})
           status = gate.get('status', 'UNKNOWN')
-          badge = '✅ PASSED' if status == 'PASSED' else '❌ FAILED'
-          print(f'| Metric | Actual Value | SLA Threshold | Status |')
-          print(f'| :--- | :---: | :---: | :---: |')
-          print(f'| **R² Score** | {metrics.get(\"r2\", 0):.4f} | $\ge 0.80$ | {\"✅\" if metrics.get(\"r2\", 0) >= 0.80 else \"❌\"} |')
-          print(f'| **MAE** | {metrics.get(\"mae\", 0):.2f} | $\le 25.0$ | {\"✅\" if metrics.get(\"mae\", 0) <= 25.0 else \"❌\"} |')
-          print(f'| **RMSE** | {metrics.get(\"rmse\", 0):.2f} | $\le 45.0$ | {\"✅\" if metrics.get(\"rmse\", 0) <= 45.0 else \"❌\"} |')
-          print(f'| **WAPE** | {metrics.get(\"wape\", 0):.2f}% | $\le 25.0\%$ | {\"✅\" if metrics.get(\"wape\", 0) <= 25.0 else \"❌\"} |')
+          badge = 'PASSED' if status == 'PASSED' else 'FAILED'
+          print('| Metric | Actual Value | SLA Threshold | Status |')
+          print('| :--- | :---: | :---: | :---: |')
+          print(f'| **R² Score** | {metrics.get(\"r2\", 0):.4f} | >= 0.80 | {\"PASSED\" if metrics.get(\"r2\", 0) >= 0.80 else \"FAILED\"} |')
+          print(f'| **MAE** | {metrics.get(\"mae\", 0):.2f} | <= 25.0 | {\"PASSED\" if metrics.get(\"mae\", 0) <= 25.0 else \"FAILED\"} |')
+          print(f'| **RMSE** | {metrics.get(\"rmse\", 0):.2f} | <= 45.0 | {\"PASSED\" if metrics.get(\"rmse\", 0) <= 45.0 else \"FAILED\"} |')
+          print(f'| **WAPE** | {metrics.get(\"wape\", 0):.2f}% | <= 25.0% | {\"PASSED\" if metrics.get(\"wape\", 0) <= 25.0 else \"FAILED\"} |')
           print(f'\n**Overall Quality Gate:** {badge}')
-          reg = report.get('registry_promotion', {})
-          if reg:
-              print(f'\n### 🏷️ MLflow Model Registry Update')
-              print(f'- **Registered Model:** \`{reg.get(\"model_name\")}\`')
-              print(f'- **Promoted Version:** \`v{reg.get(\"promoted_version\")}\`')
-              print(f'- **Target Stage:** \`{reg.get(\"target_stage\")}\`')
-              print(f'- **Assigned Alias:** \`@{reg.get(\"alias\")}\`')
           " >> $GITHUB_STEP_SUMMARY
           fi
 
@@ -161,50 +135,40 @@ jobs:
           retention-days: 14
 
   deploy:
-    name: "Tahap 5: Automated Docker Compose Deployment"
+    name: "Stage 5: Deploy Production Stack to alberd-mlops"
     needs: pipeline
-    if: github.event_name != 'pull_request'
-    runs-on: [self-hosted]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build and start orchestrated services
+      - name: Sync repository and deploy production Compose stack
         run: |
-          if docker info >/dev/null 2>&1; then
-            DC="docker compose"
-          else
-            DC="sudo -n docker compose"
+          PROD_DIR="/home/dev/indonesia-dengue-mlops"
+          if [ ! -d "$PROD_DIR/.git" ]; then
+            git clone https://github.com/alberdjuniawan/indonesia-dengue-mlops.git "$PROD_DIR"
           fi
+          cd "$PROD_DIR"
+          git fetch origin main
+          git checkout main
+          git reset --hard origin/main
 
-          if [ -d mlflow.db ]; then
-            sudo -n rm -rf mlflow.db || rm -rf mlflow.db
-          fi
-          touch mlflow.db
-          mkdir -p mlruns models
+          cp -f "${{ github.workspace }}/models/registry/champion_model.json" "$PROD_DIR/models/registry/champion_model.json" || true
+          cp -f "${{ github.workspace }}/models/registry/model_metadata.json" "$PROD_DIR/models/registry/model_metadata.json" || true
 
-          $DC -f docker-compose.yaml up -d --build --remove-orphans
-          $DC -f docker-compose.yaml ps
+          docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --build --remove-orphans
+          docker image prune -f || true
+          docker builder prune -af --filter "until=24h" || true
 
-      - name: Verify service health and inter-container communication
-        run: |
-          if docker info >/dev/null 2>&1; then
-            DC="docker compose"
-          else
-            DC="sudo -n docker compose"
-          fi
-
-          for i in $(seq 1 12); do
-            if curl -sf http://localhost:8000/health >/dev/null && curl -sf http://localhost:8000/v1/mlflow/status >/dev/null; then
-              echo "Services are healthy and communicating!"
+          for i in $(seq 1 18); do
+            if curl -sf http://127.0.0.1:8000/health >/dev/null && curl -sf http://127.0.0.1:8081/ping >/dev/null; then
+              echo "Production stack healthy!"
               break
             fi
-            echo "Waiting for API & MLflow services ($i/12)..."
+            echo "Waiting for API & MLflow serving replicas ($i/18)..."
             sleep 5
           done
 
-          curl -sf http://localhost:8000/health
+          curl -sf http://127.0.0.1:8000/health
           echo ""
-          curl -sf http://localhost:8000/v1/mlflow/status
+          curl -sf http://127.0.0.1:8081/ping
           echo ""
-          $DC -f docker-compose.yaml ps
+          docker compose -f docker-compose.yaml -f docker-compose.prod.yaml ps

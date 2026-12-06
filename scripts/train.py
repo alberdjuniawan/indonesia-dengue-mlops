@@ -36,6 +36,7 @@ from dengue_mlops.modeling.models import (
     PyTorchTemporalRegressor,
     RidgeRegressionModel,
 )
+from dengue_mlops.modeling.pyfunc_wrapper import DengueMLflowWrapper
 from dengue_mlops.modeling.registry import register_champion
 
 # Silence MLflow agent hints and verbose user warnings for clean output
@@ -53,32 +54,7 @@ DEFAULT_EXPERIMENT_NAME = "dengue-weekly-forecasting"
 DEFAULT_FEATURES_PATH = Path("data/features/features.csv")
 CHAMPION_METADATA_PATH = Path("models/registry/champion_metadata.json")
 REGISTERED_MODEL_NAME = "DengueOutbreakForecaster"
-
-
-class DengueMLflowWrapper(mlflow.pyfunc.PythonModel):
-    """MLflow PyFunc Wrapper ensuring universal inference compatibility."""
-
-    def __init__(self, model: BaseModel, feature_names: list[str]) -> None:
-        self.model = model
-        self.feature_names = feature_names
-
-    def predict(self, context, model_input):
-        # Handle Pandas DataFrame
-        if hasattr(model_input, "values"):
-            if hasattr(model_input, "columns"):
-                available_cols = [c for c in self.feature_names if c in model_input.columns]
-                if len(available_cols) == len(self.feature_names):
-                    data = model_input[self.feature_names].values.tolist()
-                else:
-                    data = model_input.values.tolist()
-            else:
-                data = model_input.values.tolist()
-        elif isinstance(model_input, list):
-            data = model_input
-        else:
-            data = list(model_input)
-
-        return self.model.predict(data)
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def configure_mlflow(
@@ -197,10 +173,23 @@ def train_single_run(
         signature = infer_signature(sample_input, sample_output)
 
         wrapper = DengueMLflowWrapper(model=model, feature_names=split.feature_names)
-        mlflow.pyfunc.log_model(
-            name="model", python_model=wrapper, signature=signature, input_example=sample_input[:1]
+        model_info = mlflow.pyfunc.log_model(
+            name="model",
+            python_model=wrapper,
+            signature=signature,
+            input_example=sample_input[:1],
+            code_paths=[str(REPO_ROOT / "src" / "dengue_mlops")],
+            pip_requirements=[
+                f"mlflow=={mlflow.__version__}",
+                "cloudpickle==3.1.2",
+                "numpy<2.4",
+                "pandas",
+                "scikit-learn",
+            ],
         )
-        logger.info(f"Model logged as PyFunc artifact under run '{run_id}'.")
+        logger.info(
+            f"Model logged as PyFunc artifact under run '{run_id}' ({model_info.model_uri})."
+        )
 
         # 8. Extra Artifact: Checkpoint JSON file
         checkpoint_dir = Path("models/checkpoints")
@@ -223,6 +212,7 @@ def train_single_run(
             "run_name": run_name,
             "model_name": model_name,
             "model": model,
+            "model_uri": model_info.model_uri,
             "params": params,
             "train_metrics": train_metrics,
             "val_metrics": val_metrics,
@@ -235,7 +225,7 @@ def register_champion_to_mlflow(
 ) -> Any:
     """Register the best performing model to the MLflow Model Registry."""
     run_id = champion_run["run_id"]
-    model_uri = f"runs:/{run_id}/model"
+    model_uri = champion_run.get("model_uri") or f"runs:/{run_id}/model"
     logger.info(
         f"\nRegistering Champion Run '{run_id}' to MLflow Model Registry as '{model_name}'..."
     )
@@ -249,7 +239,7 @@ def register_champion_to_mlflow(
                 "task": "time_series_regression",
                 "disease": "dengue",
                 "coverage": "38_provinces",
-                "promoted_by": "LK-06_pipeline",
+                "promoted_by": "training_pipeline",
             },
         )
         logger.info(f"Registered model entry '{model_name}' created.")
@@ -262,7 +252,7 @@ def register_champion_to_mlflow(
         source=model_uri,
         run_id=run_id,
         description=(
-            f"Promoted Champion model ({champion_run['model_name']}) from LK-06 experiment suite. "
+            f"Promoted Champion model ({champion_run['model_name']}) from experiment suite. "
             f"Val MAE: {champion_run['val_metrics']['mae']:.2f}, "
             f"Test MAE: {champion_run['test_metrics']['mae']:.2f}, "
             f"Test R2: {champion_run['test_metrics']['r2']:.4f}"
@@ -329,7 +319,7 @@ def export_champion_metadata(
         version=str(model_version_num),
         metrics=champion_run["test_metrics"],
         feature_names=feature_names,
-        description=f"LK-06 Champion Model: {champion_run['model_name']}",
+        description=f"Champion Model: {champion_run['model_name']}",
     )
 
     # Save training report for DVC metric tracking
@@ -356,9 +346,9 @@ def run_experiment_suite(
     seed: int = 42,
     device: str = "auto",
 ) -> dict[str, Any]:
-    """Execute the full 5-run experimental matrix required by LK-06."""
+    """Execute the full multi-model experimental matrix."""
     print("=" * 80)
-    print("INDONESIA DENGUE MLOPS — LK-06 MLFLOW EXPERIMENT SUITE")
+    print("INDONESIA DENGUE MLOPS — MLFLOW EXPERIMENT SUITE")
     print(f"Tracking URI : {tracking_uri}")
     print(f"Experiment   : {experiment_name}")
     print(f"Features File: {features_path}")
@@ -433,7 +423,7 @@ def run_experiment_suite(
                 "sub_ridge_epochs": 620,
                 "seed": seed,
             },
-            "tags": {"tier": "ensemble", "strategy": "hybrid_lag_climate_tuned_lk08"},
+            "tags": {"tier": "ensemble", "strategy": "hybrid_lag_climate_tuned"},
         },
         {
             "run_name": "run_06_pytorch_temporal_mlp",
@@ -507,7 +497,7 @@ def run_experiment_suite(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="LK-06 MLflow Training, Experiment Tracking & Model Registry"
+        description="MLflow Training, Experiment Tracking & Model Registry"
     )
     parser.add_argument(
         "--features",
@@ -560,7 +550,7 @@ def main() -> None:
     args = parse_args()
 
     if not args.single_run:
-        # Full experimental suite (default for LK-06)
+        # Full experimental suite (default)
         run_experiment_suite(
             features_path=args.features,
             tracking_uri=args.tracking_uri,

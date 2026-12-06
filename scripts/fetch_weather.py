@@ -91,7 +91,7 @@ def raw_archive_path(province: str, start: date, end: date) -> Path:
     return RAW_DIR / f"era5_land_timeseries_{safe_name}_{start.isoformat()}_{end.isoformat()}.zip"
 
 
-def process_province(*, client: ERA5LandClient, province_point, start: date, end: date, skip_existing: bool) -> pd.DataFrame:  # fmt: skip
+def process_province(*, client: ERA5LandClient | None, province_point, start: date, end: date, skip_existing: bool) -> pd.DataFrame:  # fmt: skip
     province = province_point.province.upper()
     archive_path = raw_archive_path(province, start, end)
 
@@ -102,6 +102,8 @@ def process_province(*, client: ERA5LandClient, province_point, start: date, end
     if skip_existing and archive_path.exists():
         print("Using existing ERA5 archive...")
     else:
+        if client is None:
+            client = ERA5LandClient()
         print("Downloading ERA5-Land time-series...")
         client.download_timeseries(
             start=start,
@@ -161,7 +163,9 @@ def main() -> None:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     WEEKLY_OUTPUT.parent.mkdir(parents=True, exist_ok=True)
 
-    client = ERA5LandClient()
+    client: ERA5LandClient | None = None
+    if not args.skip_existing:
+        client = ERA5LandClient()
     weekly_parts: list[pd.DataFrame] = []
 
     for point in province_points:

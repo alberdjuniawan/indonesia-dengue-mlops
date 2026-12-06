@@ -1,0 +1,4 @@
+# Weekly Indonesia Dengue MLOps continual ingestion + drift check (Mondays 09:00 WIB)
+# Install on prod server with: crontab deploy/cron/dengue-continual.cron
+REPO_DIR=/home/dev/indonesia-dengue-mlops
+0 9 * * 1 mkdir -p $REPO_DIR/logs && cd $REPO_DIR && $HOME/.local/bin/uv run python scripts/continual_pipeline.py --ingestion-source auto --api-url http://127.0.0.1:8000 >> $REPO_DIR/logs/continual_cron.log 2>&1

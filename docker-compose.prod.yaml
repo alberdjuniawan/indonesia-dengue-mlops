@@ -1,0 +1,33 @@
+services:
+  mlflow:
+    ports: !override
+      - "127.0.0.1:5000:5000"
+
+  api:
+    ports: !override
+      - "127.0.0.1:8000:8000"
+    environment:
+      - PORT=8000
+      - WORKERS=2
+      - ENV=production
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - MLFLOW_REGISTERED_MODEL=DengueOutbreakForecaster
+    volumes:
+      - ./models:/app/models
+      - ./config:/app/config
+
+  prometheus:
+    ports: !override
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    ports: !override
+      - "127.0.0.1:3001:3000"
+
+  mlflow-serving:
+    deploy:
+      replicas: 2
+
+  mlflow-lb:
+    ports: !override
+      - "127.0.0.1:8081:80"

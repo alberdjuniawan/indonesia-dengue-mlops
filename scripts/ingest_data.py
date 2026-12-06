@@ -1,4 +1,4 @@
-"""Data Ingestion & Cleaning Script for Indonesia Dengue MLOps (LK-04 / LK-05).
+"""Data Ingestion & Cleaning Script for Indonesia Dengue MLOps.
 
 Features:
 1. Dynamic Automated Ingestion:
@@ -12,7 +12,7 @@ Features:
    - Supports initial baseline mode (2024 W01 - 2026 W08).
    - Supports continual learning mode (appends 2026 W09 - 2026 W12).
    - Supports periodic single-week increments for automated schedulers.
-4. Systematic Data Cleaning (Rubric 2):
+4. Systematic Data Cleaning:
    - Province normalization & canonical mapping (38 provinces).
    - Missing value detection & temporal forward-fill imputation.
    - Outlier detection and non-negativity constraint enforcement.
@@ -376,6 +376,9 @@ def run_ingestion(
         logger.info("Checking latest available surveillance period...")
         logger.info("=" * 70)
         existing = load_existing_raw(raw_path)
+        if not existing and processed_path.exists():
+            logger.info(f"Seeding raw history from existing processed dataset: {processed_path}")
+            existing = load_existing_raw(processed_path)
         latest_year = max([r["year"] for r in existing], default=2026)
         latest_week = max([r["week"] for r in existing if r["year"] == latest_year], default=12)
         next_week = latest_week + 1
@@ -392,7 +395,13 @@ def run_ingestion(
             end_week=next_week,
             client=client,
         )
-        raw_records = list(existing) + new_records
+        seen_keys = {(r["year"], r["week"], r["province"]) for r in existing}
+        raw_records = list(existing)
+        for r in new_records:
+            key = (r["year"], r["week"], r["province"])
+            if key not in seen_keys:
+                raw_records.append(r)
+                seen_keys.add(key)
     else:
         logger.error(f"Unknown mode: {mode}")
         sys.exit(1)

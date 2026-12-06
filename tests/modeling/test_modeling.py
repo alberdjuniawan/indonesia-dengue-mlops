@@ -88,8 +88,10 @@ def test_registry_champion_roundtrip(tmp_path: Path) -> None:
     metrics = {"rmse": 12.5, "mae": 8.2, "r2": 0.95, "wape": 10.0}
     features = ["cases_lag_1", "temp_lag_1"]
 
-    register_champion(model, version="0.9.9", metrics=metrics, feature_names=features)
-    _loaded_model, metadata = load_champion()
+    register_champion(
+        model, version="0.9.9", metrics=metrics, feature_names=features, registry_dir=tmp_path
+    )
+    _loaded_model, metadata = load_champion(registry_dir=tmp_path)
 
     assert metadata["version"] == "0.9.9"
     assert metadata["features"] == features

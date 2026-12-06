@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import json
 import os
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from dengue_mlops.modeling.models import BaseModel
 from dengue_mlops.modeling.registry import load_champion
@@ -45,12 +49,20 @@ async def lifespan(app: FastAPI):
     yield
 
 
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+PROVINCE_BASELINES_PATH = Path(
+    os.getenv("PROVINCE_BASELINES_PATH", "config/province_baselines.json")
+)
+
 app = FastAPI(
     title="Indonesia Dengue Forecast API",
     description="Production ML Serving System for Dengue Epidemiological Forecasting",
     version="1.0.0",
     lifespan=lifespan,
 )
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 app.add_middleware(
     CORSMiddleware,
@@ -61,12 +73,35 @@ app.add_middleware(
 )
 
 
+DEFAULT_FEATURE_ORDER: list[str] = [
+    "cases_lag_1",
+    "cases_lag_2",
+    "cases_lag_3",
+    "cases_lag_4",
+    "cases_roll_mean_4w",
+    "cases_roll_std_4w",
+    "incidence_lag_1",
+    "incidence_lag_2",
+    "temp_mean_lag_1",
+    "temp_mean_lag_2",
+    "temp_roll_mean_4w",
+    "humidity_mean_lag_1",
+    "humidity_mean_lag_2",
+    "humidity_roll_mean_4w",
+    "rainfall_sum_lag_1",
+    "rainfall_sum_lag_2",
+    "rainfall_roll_sum_4w",
+    "wind_speed_lag_1",
+    "sin_week",
+    "cos_week",
+    "population",
+]
+
+
 def _extract_feature_vector(req: DenguePredictionRequest, feature_names: list[str]) -> list[float]:
     req_dict = req.model_dump()
-    vec = []
-    for f in feature_names:
-        vec.append(float(req_dict.get(f, 0.0)))
-    return vec
+    names = feature_names or DEFAULT_FEATURE_ORDER
+    return [float(req_dict.get(f, 0.0)) for f in names]
 
 
 def _ensure_model_loaded() -> None:
@@ -117,7 +152,9 @@ def predict_single(request: DenguePredictionRequest) -> DenguePredictionResponse
     pred_value = preds[0]
     duration = time.perf_counter() - start_t
 
-    metrics.record_request(duration=duration, predicted_cases=pred_value)
+    metrics.record_inference_batch(
+        duration=duration, features_batch=features_vec, predictions=[pred_value]
+    )
 
     return DenguePredictionResponse(
         province=request.province,
@@ -157,8 +194,9 @@ def predict_batch(batch_req: BatchPredictionRequest) -> BatchPredictionResponse:
         for item, pred_val in zip(batch_req.items, preds, strict=False)
     ]
 
-    for p in preds:
-        metrics.record_request(duration=total_duration / max(1, len(preds)), predicted_cases=p)
+    metrics.record_inference_batch(
+        duration=total_duration, features_batch=matrix, predictions=preds
+    )
 
     return BatchPredictionResponse(
         predictions=responses,
@@ -220,3 +258,51 @@ def get_mlflow_status() -> dict[str, Any]:
             status_code=503,
             detail=f"Unable to reach MLflow tracking server at {tracking_uri}: {exc}",
         ) from exc
+
+
+@app.post("/v1/model/reload")
+def reload_champion_model() -> dict[str, Any]:
+    """Hot-reload the active champion model from the local registry after continual promotion."""
+    global champion_model, champion_metadata
+    try:
+        champion_model, champion_metadata = load_champion()
+    except (FileNotFoundError, ValueError, KeyError) as exc:
+        raise HTTPException(
+            status_code=503, detail=f"Unable to reload champion model: {exc}"
+        ) from exc
+    return {
+        "status": "RELOADED",
+        "model_name": champion_metadata.get("model_name"),
+        "version": champion_metadata.get("version"),
+        "reloaded_at": datetime.now(UTC).isoformat(),
+    }
+
+
+@app.get("/v1/monitoring/continual-status")
+def get_continual_status() -> dict[str, Any]:
+    """Return the latest scheduled continual learning & multi-signal drift audit report."""
+    report_path = Path(
+        os.getenv("CONTINUAL_REPORT_PATH", "models/registry/continual_learning_report.json")
+    )
+    if report_path.exists():
+        return json.loads(report_path.read_text(encoding="utf-8"))
+    return {
+        "action": "NOT_RUN_YET",
+        "detail": "Run scripts/continual_pipeline.py or wait for the scheduled weekly cron job.",
+    }
+
+
+@app.get("/v1/provinces")
+def list_provinces() -> list[dict[str, Any]]:
+    """Return baseline epidemiological & climate feature vectors for all 38 Indonesian provinces."""
+    if not PROVINCE_BASELINES_PATH.exists():
+        raise HTTPException(status_code=404, detail="Province baseline data not found.")
+    return json.loads(PROVINCE_BASELINES_PATH.read_text(encoding="utf-8"))
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+def serve_console_ui() -> FileResponse:
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Inference UI is not available.")
+    return FileResponse(index_path)
