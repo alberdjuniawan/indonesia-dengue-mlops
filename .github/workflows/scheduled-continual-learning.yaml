@@ -47,7 +47,7 @@ jobs:
           SOURCE="${{ github.event.inputs.ingestion_source || 'auto' }}"
           PSI="${{ github.event.inputs.psi_threshold || '0.25' }}"
 
-          uv sync --dev --extra ocr || uv sync --dev
+          uv sync --dev
 
           if [ ! -f "data/processed/dengue.csv" ]; then
             uv run python scripts/generate_dengue_data.py
