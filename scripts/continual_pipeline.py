@@ -93,12 +93,14 @@ def _has_pending_skdr_pdfs(
             for row in csv.DictReader(f):
                 if row.get("year") and row.get("week"):
                     ingested_periods.add((int(row["year"]), int(row["week"])))
-    attempted_periods: set[tuple[int, int]] = set()
+    resolved_periods: set[tuple[int, int]] = set()
     if report_csv.exists():
         with report_csv.open("r", encoding="utf-8", newline="") as f:
             for row in csv.DictReader(f):
                 if row.get("year") and row.get("week"):
-                    attempted_periods.add((int(row["year"]), int(row["week"])))
+                    status = str(row.get("status", "")).upper()
+                    if status in {"VALID", "NO_PAGE", "PARTIAL"}:
+                        resolved_periods.add((int(row["year"]), int(row["week"])))
     for year_dir in raw_dir.iterdir():
         if not year_dir.is_dir():
             continue
@@ -111,7 +113,7 @@ def _has_pending_skdr_pdfs(
                 wk = int(pdf.stem.upper().split("_")[0][1:])
             except (IndexError, ValueError):
                 continue
-            if (yr, wk) not in ingested_periods and (yr, wk) not in attempted_periods:
+            if (yr, wk) not in ingested_periods and (yr, wk) not in resolved_periods:
                 return True
     return False
 
@@ -150,18 +152,33 @@ def run_automated_ingestion(
     current_year = int(now_iso.year)
     current_week = min(52, int(now_iso.week))
 
+    dengue_csv = Path("data/processed/dengue.csv")
+    dengue_max = _csv_max_period(dengue_csv)
     manifest = load_skdr_manifest()
-    year_weeks = [
+    raw_year_dir = Path("data/raw/skdr") / str(current_year)
+    existing_pdfs = {
+        int(p.stem.upper().split("_")[0][1:])
+        for p in (raw_year_dir.glob("M*.pdf") if raw_year_dir.exists() else [])
+    }
+    if dengue_max and dengue_max[0] == current_year:
+        base_week = dengue_max[1] + 1
+    else:
+        base_week = 1
+    weeks_to_fetch = [
         wk
-        for (yr, wk), row in manifest.items()
-        if yr == current_year and row.get("status") in {"success", "already_exists"}
+        for wk in range(max(1, base_week), current_week + 1)
+        if wk not in existing_pdfs
+        and (
+            manifest.get((current_year, wk), {}).get("status") != "not_found"
+            or wk >= max(1, current_week - 2)
+        )
     ]
-    start_week = max(1, (max(year_weeks) + 1) if year_weeks else 1)
 
-    if start_week <= current_week:
+    newly_downloaded = 0
+    if weeks_to_fetch:
         try:
             dl_summary = download_skdr_reports(
-                years=[current_year], from_week=start_week, to_week=current_week
+                years=[current_year], from_week=min(weeks_to_fetch), to_week=max(weeks_to_fetch)
             )
             report["skdr_download"] = dl_summary
             newly_downloaded = dl_summary.get("success", 0)
@@ -172,10 +189,8 @@ def run_automated_ingestion(
             report["skdr_download"] = {"error": str(exc)}
             newly_downloaded = 0
     else:
-        newly_downloaded = 0
         report["skdr_download"] = {"status": "up_to_date", "latest_week": current_week}
 
-    dengue_csv = Path("data/processed/dengue.csv")
     has_pending_pdfs = _has_pending_skdr_pdfs(dengue_csv=dengue_csv)
     if (newly_downloaded > 0 or has_pending_pdfs or not dengue_csv.exists()) and _has_ocr_stack():
         logger.info("Building dengue.csv from downloaded SKDR PDFs (text layer + OCR)...")
