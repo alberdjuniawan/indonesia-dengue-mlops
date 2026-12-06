@@ -240,6 +240,7 @@
 .tray-key {
   min-height: 40px;
   padding: 0 var(--space-md);
+  white-space: nowrap;
   border: var(--rule-hair) solid transparent;
   border-radius: var(--radius-input);
   background: transparent;
@@ -455,6 +456,66 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
+}
+
+/* Forecast mode selector & auto-loaded groundtruth telemetry card */
+.mode-bar {
+  margin-bottom: var(--space-md);
+}
+
+.tray--mode {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.gt-card {
+  margin-top: var(--space-md);
+  padding: var(--space-md);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-input);
+  background: var(--color-paper-2);
+}
+
+.gt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+
+.gt-head .subsection-title {
+  margin-bottom: 0;
+}
+
+.gt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm) var(--space-md);
+  margin: 0;
+}
+
+.gt-item {
+  margin: 0;
+}
+
+.gt-item--full {
+  grid-column: 1 / -1;
+  padding-top: var(--space-xs);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.gt-val {
+  margin: var(--space-2xs) 0 0;
+  font-family: var(--font-outlier);
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.gt-note {
+  margin: var(--space-sm) 0 0;
 }
 
 /* Signature Readout + 50-cell meter */
@@ -1012,7 +1073,8 @@ mark {
 }
 
 @media (max-width: 40rem) {
-  .form-grid {
+  .form-grid,
+  .gt-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .stat-row {

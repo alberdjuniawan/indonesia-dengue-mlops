@@ -11,6 +11,7 @@ const state = {
   provinces: [],
   provinceMap: new Map(),
   activeView: "single",
+  inputMode: "groundtruth",
   inspectorTab: "response",
   lastRequest: null,
   lastResponse: null,
@@ -30,6 +31,7 @@ const els = {
   globalErrorText: document.getElementById("global-error-text"),
   globalErrorDismiss: document.getElementById("global-error-dismiss"),
   tabs: [...document.querySelectorAll(".tray-key[data-view]")],
+  modeTabs: [...document.querySelectorAll(".tray-key[data-mode]")],
   panels: {
     single: document.getElementById("panel-single"),
     batch: document.getElementById("panel-batch"),
@@ -38,6 +40,16 @@ const els = {
   form: document.getElementById("predict-form"),
   provinceSelect: document.getElementById("input-province"),
   baselineNote: document.getElementById("baseline-source-note"),
+  gtContext: document.getElementById("groundtruth-context"),
+  gtSourceBadge: document.getElementById("gt-source-badge"),
+  gtPeriod: document.getElementById("gt-period"),
+  gtPop: document.getElementById("gt-pop"),
+  gtCases: document.getElementById("gt-cases"),
+  gtIncidence: document.getElementById("gt-incidence"),
+  gtClimate: document.getElementById("gt-climate"),
+  gtActionsHint: document.getElementById("gt-actions-hint"),
+  simControls: document.getElementById("simulation-controls"),
+  simPresets: document.getElementById("sim-presets"),
   yearInput: document.getElementById("input-year"),
   weekInput: document.getElementById("input-week"),
   lag1Input: document.getElementById("input-lag-1"),
@@ -249,6 +261,35 @@ function animateNumberTick(element, fromVal, toVal) {
 function buildPredictionPayload() {
   const provName = els.provinceSelect.value;
   const base = state.provinceMap.get(provName) || {};
+  if (state.inputMode === "groundtruth" && base && base.province) {
+    return {
+      province: base.province,
+      year: Number(base.year),
+      week: Number(base.week),
+      cases_lag_1: Number(base.cases_lag_1),
+      cases_lag_2: Number(base.cases_lag_2),
+      cases_lag_3: Number(base.cases_lag_3),
+      cases_lag_4: Number(base.cases_lag_4),
+      cases_roll_mean_4w: Number(base.cases_roll_mean_4w),
+      cases_roll_std_4w: Number(base.cases_roll_std_4w),
+      incidence_lag_1: Number(base.incidence_lag_1),
+      incidence_lag_2: Number(base.incidence_lag_2),
+      temp_mean_lag_1: Number(base.temp_mean_lag_1),
+      temp_mean_lag_2: Number(base.temp_mean_lag_2),
+      temp_roll_mean_4w: Number(base.temp_roll_mean_4w),
+      humidity_mean_lag_1: Number(base.humidity_mean_lag_1),
+      humidity_mean_lag_2: Number(base.humidity_mean_lag_2),
+      humidity_roll_mean_4w: Number(base.humidity_roll_mean_4w),
+      rainfall_sum_lag_1: Number(base.rainfall_sum_lag_1),
+      rainfall_sum_lag_2: Number(base.rainfall_sum_lag_2),
+      rainfall_roll_sum_4w: Number(base.rainfall_roll_sum_4w),
+      wind_speed_lag_1: Number(base.wind_speed_lag_1),
+      sin_week: Number(base.sin_week),
+      cos_week: Number(base.cos_week),
+      population: Number(base.population),
+    };
+  }
+
   const population = Number(base.population || 50340000);
   const year = Number(els.yearInput.value);
   const week = Number(els.weekInput.value);
@@ -294,6 +335,19 @@ function buildPredictionPayload() {
   };
 }
 
+function renderGroundtruthContext(base) {
+  if (!base || !els.gtPeriod) return;
+  const fmtInt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+  els.gtPeriod.textContent = `${base.year}-W${String(base.week).padStart(2, "0")}`;
+  els.gtPop.textContent = `${(Number(base.population) / 1_000_000).toFixed(2)}M`;
+  els.gtCases.textContent = `${fmtInt.format(base.cases_lag_4)} -> ${fmtInt.format(base.cases_lag_3)} -> ${fmtInt.format(base.cases_lag_2)} -> ${fmtInt.format(base.cases_lag_1)}`;
+  els.gtIncidence.textContent = `${Number(base.cases_roll_mean_4w).toFixed(1)} avg/wk · ${Number(base.incidence_lag_1).toFixed(2)} / 100k`;
+  els.gtClimate.textContent = `${Number(base.temp_mean_lag_1).toFixed(1)} C · ${Number(base.humidity_mean_lag_1).toFixed(1)}% RH · ${Number(base.rainfall_sum_lag_1).toFixed(1)} mm · ${Number(base.wind_speed_lag_1).toFixed(2)} m/s`;
+  if (els.gtSourceBadge) {
+    els.gtSourceBadge.textContent = `SKDR + ERA5 · W${String(base.week).padStart(2, "0")}`;
+  }
+}
+
 function populateProvinceForm(base) {
   if (!base) return;
   els.yearInput.value = base.year;
@@ -306,8 +360,27 @@ function populateProvinceForm(base) {
   els.humidityInput.value = base.humidity_mean_lag_1;
   els.rainInput.value = base.rainfall_sum_lag_1;
   els.windInput.value = base.wind_speed_lag_1;
-  els.baselineNote.textContent = `Baseline: ${base.year} week ${base.week}`;
+  els.baselineNote.textContent = `Baseline: ${base.year}-W${String(base.week).padStart(2, "0")}`;
+  renderGroundtruthContext(base);
   clearAllFieldErrors();
+}
+
+function switchInputMode(mode) {
+  state.inputMode = mode === "simulation" ? "simulation" : "groundtruth";
+  const isSim = state.inputMode === "simulation";
+  els.modeTabs.forEach((tab) => {
+    tab.setAttribute("aria-selected", String(tab.dataset.mode === state.inputMode));
+  });
+  if (els.gtContext) els.gtContext.hidden = isSim;
+  if (els.simControls) els.simControls.hidden = !isSim;
+  if (els.gtActionsHint) els.gtActionsHint.hidden = isSim;
+  if (els.simPresets) els.simPresets.hidden = !isSim;
+
+  if (!isSim) {
+    populateProvinceForm(state.provinceMap.get(els.provinceSelect.value));
+  }
+  els.submitLabel.textContent = isSim ? "Run simulation" : "Run forecast";
+  runSingleForecast();
 }
 
 function clearAllFieldErrors() {
@@ -371,9 +444,11 @@ function renderInspector() {
 }
 
 async function runSingleForecast() {
-  const inputs = [...els.form.querySelectorAll("input")];
-  const valid = inputs.every((inp) => validateInput(inp));
-  if (!valid) return;
+  if (state.inputMode === "simulation") {
+    const inputs = [...els.simControls.querySelectorAll("input")];
+    const valid = inputs.every((inp) => validateInput(inp));
+    if (!valid) return;
+  }
 
   hideGlobalError();
   const payload = buildPredictionPayload();
@@ -435,7 +510,7 @@ async function runSingleForecast() {
     showGlobalError(`Forecast request failed: ${err.message}`);
   } finally {
     els.submitBtn.disabled = false;
-    els.submitLabel.textContent = "Run forecast";
+    els.submitLabel.textContent = state.inputMode === "simulation" ? "Run simulation" : "Run forecast";
   }
 }
 
@@ -1003,6 +1078,10 @@ async function bootstrap() {
 
   els.tabs.forEach((tab) => {
     tab.addEventListener("click", () => switchView(tab.dataset.view));
+  });
+
+  els.modeTabs.forEach((tab) => {
+    tab.addEventListener("click", () => switchInputMode(tab.dataset.mode));
   });
 
   els.inspTabs.forEach((tab) => {

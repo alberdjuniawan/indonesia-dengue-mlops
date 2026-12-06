@@ -137,11 +137,36 @@
         <div class="split-grid">
           <form id="predict-form" class="cut" novalidate>
             <div class="panel-head">
-              <h2>Input parameters</h2>
-              <span id="baseline-source-note" class="stat-label">Loading province baselines</span>
+              <h2>Forecast parameters</h2>
+              <span id="baseline-source-note" class="stat-label">Loading groundtruth baselines</span>
             </div>
 
             <div class="panel-body">
+              <div class="mode-bar">
+                <div class="tray tray--mode" role="tablist" aria-label="Feature input mode">
+                  <button
+                    id="mode-groundtruth"
+                    type="button"
+                    role="tab"
+                    class="tray-key"
+                    aria-selected="true"
+                    data-mode="groundtruth"
+                  >
+                    Groundtruth
+                  </button>
+                  <button
+                    id="mode-simulation"
+                    type="button"
+                    role="tab"
+                    class="tray-key"
+                    aria-selected="false"
+                    data-mode="simulation"
+                  >
+                    What-if simulation
+                  </button>
+                </div>
+              </div>
+
               <div class="form-grid">
                 <div class="field field--full">
                   <label class="field-label" for="input-province">Province (38 Kemenkes regions)</label>
@@ -149,180 +174,221 @@
                     <option value="JAWA BARAT">JAWA BARAT</option>
                   </select>
                   <span id="hint-province" class="field-hint">
-                    Selecting a province loads its latest recorded surveillance week.
+                    Auto-loads latest ingested SKDR case history, BPS population &amp; ERA5-Land weather.
                   </span>
                 </div>
-
-                <div class="field">
-                  <label class="field-label" for="input-year">Target year</label>
-                  <input
-                    id="input-year"
-                    name="year"
-                    type="number"
-                    min="2020"
-                    max="2030"
-                    step="1"
-                    value="2026"
-                    class="input input--mono"
-                    aria-describedby="hint-year"
-                    required
-                  />
-                  <span id="hint-year" class="field-hint">Valid range: 2020 to 2030.</span>
-                </div>
-
-                <div class="field">
-                  <label class="field-label" for="input-week">Target ISO week</label>
-                  <input
-                    id="input-week"
-                    name="week"
-                    type="number"
-                    min="1"
-                    max="53"
-                    step="1"
-                    value="14"
-                    class="input input--mono"
-                    aria-describedby="hint-week"
-                    required
-                  />
-                  <span id="hint-week" class="field-hint">Epidemiological week 1 to 53.</span>
-                </div>
               </div>
 
-              <hr class="section-divider" />
-              <div class="subsection-title">Surveillance case history (past 4 weeks)</div>
-
-              <div class="form-grid">
-                <div class="field">
-                  <label class="field-label" for="input-lag-1">Cases lag 1 (last week)</label>
-                  <input
-                    id="input-lag-1"
-                    name="cases_lag_1"
-                    type="number"
-                    min="0"
-                    step="1"
-                    value="650"
-                    class="input input--mono"
-                    aria-describedby="hint-lag-1"
-                    required
-                  />
-                  <span id="hint-lag-1" class="field-hint">Non-negative case count.</span>
+              <div id="groundtruth-context" class="gt-card">
+                <div class="gt-head">
+                  <span class="subsection-title">Ingested groundtruth context</span>
+                  <span id="gt-source-badge" class="readout-period">Auto SKDR + ERA5</span>
                 </div>
-
-                <div class="field">
-                  <label class="field-label" for="input-lag-2">Cases lag 2</label>
-                  <input
-                    id="input-lag-2"
-                    name="cases_lag_2"
-                    type="number"
-                    min="0"
-                    step="1"
-                    value="620"
-                    class="input input--mono"
-                    aria-describedby="hint-lag-2"
-                  />
-                  <span id="hint-lag-2" class="field-hint">Two weeks prior.</span>
-                </div>
-
-                <div class="field">
-                  <label class="field-label" for="input-lag-3">Cases lag 3</label>
-                  <input
-                    id="input-lag-3"
-                    name="cases_lag_3"
-                    type="number"
-                    min="0"
-                    step="1"
-                    value="580"
-                    class="input input--mono"
-                    aria-describedby="hint-lag-3"
-                  />
-                  <span id="hint-lag-3" class="field-hint">Three weeks prior.</span>
-                </div>
-
-                <div class="field">
-                  <label class="field-label" for="input-lag-4">Cases lag 4</label>
-                  <input
-                    id="input-lag-4"
-                    name="cases_lag_4"
-                    type="number"
-                    min="0"
-                    step="1"
-                    value="510"
-                    class="input input--mono"
-                    aria-describedby="hint-lag-4"
-                  />
-                  <span id="hint-lag-4" class="field-hint">Four weeks prior.</span>
-                </div>
+                <dl class="gt-grid">
+                  <div class="gt-item">
+                    <dt class="stat-label">Target forecast week</dt>
+                    <dd id="gt-period" class="gt-val">--</dd>
+                  </div>
+                  <div class="gt-item">
+                    <dt class="stat-label">Population (BPS)</dt>
+                    <dd id="gt-pop" class="gt-val">--</dd>
+                  </div>
+                  <div class="gt-item gt-item--full">
+                    <dt class="stat-label">SKDR case history (W-4 &rarr; W-1)</dt>
+                    <dd id="gt-cases" class="gt-val">--</dd>
+                  </div>
+                  <div class="gt-item gt-item--full">
+                    <dt class="stat-label">4-week rolling &amp; W-1 incidence</dt>
+                    <dd id="gt-incidence" class="gt-val">--</dd>
+                  </div>
+                  <div class="gt-item gt-item--full">
+                    <dt class="stat-label">ERA5-Land climate covariates (lag-1)</dt>
+                    <dd id="gt-climate" class="gt-val">--</dd>
+                  </div>
+                </dl>
+                <p class="field-hint gt-note">
+                  Operational forecasts use pipeline groundtruth directly. Switch to <strong>What-if simulation</strong> to override covariates.
+                </p>
               </div>
 
-              <hr class="section-divider" />
-              <div class="subsection-title">Climate covariates (ERA5-Land lagged)</div>
+              <div id="simulation-controls" hidden>
+                <hr class="section-divider" />
+                <div class="form-grid">
+                  <div class="field">
+                    <label class="field-label" for="input-year">Target year</label>
+                    <input
+                      id="input-year"
+                      name="year"
+                      type="number"
+                      min="2020"
+                      max="2030"
+                      step="1"
+                      value="2026"
+                      class="input input--mono"
+                      aria-describedby="hint-year"
+                      required
+                    />
+                    <span id="hint-year" class="field-hint">Valid range: 2020 to 2030.</span>
+                  </div>
 
-              <div class="form-grid">
-                <div class="field">
-                  <label class="field-label" for="input-temp">Mean temperature (C)</label>
-                  <input
-                    id="input-temp"
-                    name="temp_mean_lag_1"
-                    type="number"
-                    step="0.1"
-                    value="26.8"
-                    class="input input--mono"
-                    aria-describedby="hint-temp"
-                  />
-                  <span id="hint-temp" class="field-hint">Lag-1 weekly mean air temp.</span>
+                  <div class="field">
+                    <label class="field-label" for="input-week">Target ISO week</label>
+                    <input
+                      id="input-week"
+                      name="week"
+                      type="number"
+                      min="1"
+                      max="53"
+                      step="1"
+                      value="14"
+                      class="input input--mono"
+                      aria-describedby="hint-week"
+                      required
+                    />
+                    <span id="hint-week" class="field-hint">Epidemiological week 1 to 53.</span>
+                  </div>
                 </div>
 
-                <div class="field">
-                  <label class="field-label" for="input-humidity">Relative humidity (%)</label>
-                  <input
-                    id="input-humidity"
-                    name="humidity_mean_lag_1"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.1"
-                    value="82.0"
-                    class="input input--mono"
-                    aria-describedby="hint-humidity"
-                  />
-                  <span id="hint-humidity" class="field-hint">0 to 100 percent.</span>
+                <hr class="section-divider" />
+                <div class="subsection-title">Surveillance case history override (past 4 weeks)</div>
+
+                <div class="form-grid">
+                  <div class="field">
+                    <label class="field-label" for="input-lag-1">Cases lag 1 (last week)</label>
+                    <input
+                      id="input-lag-1"
+                      name="cases_lag_1"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value="650"
+                      class="input input--mono"
+                      aria-describedby="hint-lag-1"
+                      required
+                    />
+                    <span id="hint-lag-1" class="field-hint">Non-negative case count.</span>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="input-lag-2">Cases lag 2</label>
+                    <input
+                      id="input-lag-2"
+                      name="cases_lag_2"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value="620"
+                      class="input input--mono"
+                      aria-describedby="hint-lag-2"
+                    />
+                    <span id="hint-lag-2" class="field-hint">Two weeks prior.</span>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="input-lag-3">Cases lag 3</label>
+                    <input
+                      id="input-lag-3"
+                      name="cases_lag_3"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value="580"
+                      class="input input--mono"
+                      aria-describedby="hint-lag-3"
+                    />
+                    <span id="hint-lag-3" class="field-hint">Three weeks prior.</span>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="input-lag-4">Cases lag 4</label>
+                    <input
+                      id="input-lag-4"
+                      name="cases_lag_4"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value="510"
+                      class="input input--mono"
+                      aria-describedby="hint-lag-4"
+                    />
+                    <span id="hint-lag-4" class="field-hint">Four weeks prior.</span>
+                  </div>
                 </div>
 
-                <div class="field">
-                  <label class="field-label" for="input-rain">Weekly rainfall (mm)</label>
-                  <input
-                    id="input-rain"
-                    name="rainfall_sum_lag_1"
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    value="110.5"
-                    class="input input--mono"
-                    aria-describedby="hint-rain"
-                  />
-                  <span id="hint-rain" class="field-hint">Cumulative weekly precipitation.</span>
-                </div>
+                <hr class="section-divider" />
+                <div class="subsection-title">Climate covariates override (ERA5-Land lagged)</div>
 
-                <div class="field">
-                  <label class="field-label" for="input-wind">Wind speed (m/s)</label>
-                  <input
-                    id="input-wind"
-                    name="wind_speed_lag_1"
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value="2.1"
-                    class="input input--mono"
-                    aria-describedby="hint-wind"
-                  />
-                  <span id="hint-wind" class="field-hint">10m weekly mean wind speed.</span>
+                <div class="form-grid">
+                  <div class="field">
+                    <label class="field-label" for="input-temp">Mean temperature (C)</label>
+                    <input
+                      id="input-temp"
+                      name="temp_mean_lag_1"
+                      type="number"
+                      step="0.1"
+                      value="26.8"
+                      class="input input--mono"
+                      aria-describedby="hint-temp"
+                    />
+                    <span id="hint-temp" class="field-hint">Lag-1 weekly mean air temp.</span>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="input-humidity">Relative humidity (%)</label>
+                    <input
+                      id="input-humidity"
+                      name="humidity_mean_lag_1"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                      value="82.0"
+                      class="input input--mono"
+                      aria-describedby="hint-humidity"
+                    />
+                    <span id="hint-humidity" class="field-hint">0 to 100 percent.</span>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="input-rain">Weekly rainfall (mm)</label>
+                    <input
+                      id="input-rain"
+                      name="rainfall_sum_lag_1"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value="110.5"
+                      class="input input--mono"
+                      aria-describedby="hint-rain"
+                    />
+                    <span id="hint-rain" class="field-hint">Cumulative weekly precipitation.</span>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="input-wind">Wind speed (m/s)</label>
+                    <input
+                      id="input-wind"
+                      name="wind_speed_lag_1"
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value="2.1"
+                      class="input input--mono"
+                      aria-describedby="hint-wind"
+                    />
+                    <span id="hint-wind" class="field-hint">10m weekly mean wind speed.</span>
+                  </div>
                 </div>
               </div>
 
               <div class="preset-row">
-                <div class="preset-group" aria-label="Scenario presets">
+                <div id="gt-actions-hint" class="field-hint">
+                  Exact 21-feature groundtruth vector
+                </div>
+
+                <div id="sim-presets" class="preset-group" aria-label="Scenario presets" hidden>
                   <button id="preset-baseline" type="button" class="key key--sm">
-                    Reset baseline
+                    Reset groundtruth
                   </button>
                   <button id="preset-surge" type="button" class="key key--sm">
                     +30% surge
