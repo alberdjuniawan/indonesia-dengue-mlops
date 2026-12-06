@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
-from functools import lru_cache
+import shutil
+import subprocess
+import sys
+from functools import cache, lru_cache
 from itertools import pairwise
 from pathlib import Path
 
@@ -57,9 +61,100 @@ TEXT_PARSER_REQUIRE_COMPLETE = True
 
 EXPECTED_PROVINCE_COUNT = 38
 
+logger = logging.getLogger(__name__)
+
+
+@cache
+def _probe_import_in_subprocess(snippet: str) -> bool:
+    """Verify native extension libraries can initialize without SIGILL on this CPU."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", snippet], capture_output=True, text=True, timeout=30, check=False
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        logger.warning("Subprocess probe failed for OCR backend: %s", exc)
+        return False
+    if proc.returncode != 0:
+        logger.warning(
+            "OCR backend probe exited with code %s; using safe CPU fallback.", proc.returncode
+        )
+        return False
+    return True
+
+
+def _heuristic_layout_df(image: np.ndarray) -> pd.DataFrame:
+    height, width = image.shape[:2]
+    return pd.DataFrame(
+        [
+            {
+                "id": 0,
+                "label": "chart",
+                "score": 1.0,
+                "x1": round(0.01 * width, 2),
+                "y1": round(0.16 * height, 2),
+                "x2": round(0.415 * width, 2),
+                "y2": round(0.96 * height, 2),
+            }
+        ],
+        columns=["id", "label", "score", "x1", "y1", "x2", "y2"],
+    )
+
+
+class _TesseractReader:
+    """EasyOCR-compatible adapter backed by pytesseract for CPU-safe fallback."""
+
+    def readtext(
+        self,
+        image: np.ndarray,
+        detail: int = 1,
+        paragraph: bool = False,
+        allowlist: str | None = None,
+    ):
+        del detail, paragraph
+        import pytesseract
+
+        h_img, w_img = image.shape[:2]
+        psm = (
+            "--psm 7"
+            if (allowlist and h_img < 140 and w_img < 320)
+            else ("--psm 6" if allowlist else "--psm 11")
+        )
+        cfg = psm if not allowlist else f"{psm} -c tessedit_char_whitelist={allowlist}"
+        data = pytesseract.image_to_data(image, config=cfg, output_type=pytesseract.Output.DICT)
+        lines: dict[tuple[int, int, int], list[tuple[int, int, int, int, str, float]]] = {}
+        for i in range(len(data["text"])):
+            txt = (data["text"][i] or "").strip()
+            try:
+                conf = float(data["conf"][i])
+            except (TypeError, ValueError):
+                continue
+            if not txt or conf < 0:
+                continue
+            key = (int(data["block_num"][i]), int(data["par_num"][i]), int(data["line_num"][i]))
+            x = int(data["left"][i])
+            y = int(data["top"][i])
+            w = int(data["width"][i])
+            h = int(data["height"][i])
+            lines.setdefault(key, []).append((x, y, x + w, y + h, txt, conf))
+
+        detections = []
+        for items in lines.values():
+            x1 = min(item[0] for item in items)
+            y1 = min(item[1] for item in items)
+            x2 = max(item[2] for item in items)
+            y2 = max(item[3] for item in items)
+            text = " ".join(item[4] for item in items)
+            confidence = max(0.0, min(1.0, sum(item[5] for item in items) / len(items) / 100.0))
+            detections.append(([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], text, confidence))
+        return detections
+
 
 @lru_cache(maxsize=1)
 def get_layout_model():
+    if not _probe_import_in_subprocess(
+        "from paddleocr import LayoutDetection; LayoutDetection(enable_mkldnn=False)"
+    ):
+        raise RuntimeError("PaddleOCR LayoutDetection is unavailable or unsupported on this CPU.")
     from paddleocr import LayoutDetection
 
     return LayoutDetection(enable_mkldnn=False)
@@ -67,11 +162,15 @@ def get_layout_model():
 
 @lru_cache(maxsize=1)
 def get_ocr_reader():
-    import easyocr
-    import torch
+    if _probe_import_in_subprocess("import easyocr, torch; easyocr.Reader(['en'], gpu=False)"):
+        import easyocr
+        import torch
 
-    gpu_enabled = os.getenv("DENGUE_OCR_GPU", "1") == "1" and torch.cuda.is_available()
-    return easyocr.Reader(["en"], gpu=gpu_enabled)
+        gpu_enabled = os.getenv("DENGUE_OCR_GPU", "1") == "1" and torch.cuda.is_available()
+        return easyocr.Reader(["en"], gpu=gpu_enabled)
+    if shutil.which("tesseract") is not None:
+        return _TesseractReader()
+    raise RuntimeError("No compatible OCR backend (EasyOCR or tesseract binary) available.")
 
 
 def intersection_area(a, b) -> float:
@@ -119,9 +218,14 @@ def render_page(pdf_path: Path, page_number: int) -> np.ndarray:
 
 
 def detect_layout(image: np.ndarray) -> pd.DataFrame:
-    model = get_layout_model()
-
-    output = model.predict(image)
+    try:
+        model = get_layout_model()
+        output = model.predict(image)
+    except Exception as exc:
+        logger.warning(
+            "LayoutDetection fallback to heuristic crop (%s: %s)", type(exc).__name__, exc
+        )
+        return _heuristic_layout_df(image)
 
     columns = ["id", "label", "score", "x1", "y1", "x2", "y2"]
 
@@ -1062,6 +1166,34 @@ def _masked_regions_to_pdf_bboxes(
     return pdf_bboxes
 
 
+def _compute_text_chart_bounds(
+    pdf_path: Path, page_number: int
+) -> tuple[tuple[float, float, float, float], list[tuple[float, float, float, float]]]:
+    with pymupdf.open(pdf_path) as document:
+        page = document[page_number - 1]
+        width = float(page.rect.width)
+        height = float(page.rect.height)
+        words = page.get_text("words")
+
+    excluded: list[tuple[float, float, float, float]] = []
+    bullet_xs: list[float] = []
+    for word in words:
+        text = str(word[4]).strip()
+        x0, y0, x1, y1 = float(word[0]), float(word[1]), float(word[2]), float(word[3])
+        if text == "•" and y0 > 0.3 * height:
+            bullet_xs.append(x0)
+        if (
+            text in {"•", "(lima)"}
+            or (y0 > 0.90 * height and x0 > 0.16 * width)
+            or y0 > 0.955 * height
+        ):
+            excluded.append((x0, y0, x1, y1))
+
+    x_max = min(bullet_xs) - 2.0 if bullet_xs else 0.415 * width
+    x_max = min(x_max, 0.415 * width)
+    return (0.0, 0.16 * height, x_max, 0.975 * height), excluded
+
+
 def extract_dengue_ocr_table(
     pdf_path: Path,
     page_number: int | None = None,
@@ -1079,6 +1211,22 @@ def extract_dengue_ocr_table(
             return []
 
         page_number = int(dengue_pages[0])
+
+    # Fast, CPU-safe PDF text layer check before invoking any visual layout/OCR neural model.
+    try:
+        text_chart_bbox, text_excluded = _compute_text_chart_bounds(pdf_path, page_number)
+        fast_text_rows = parse_dengue_page(
+            pdf_path, page_number, chart_bbox=text_chart_bbox, excluded_bboxes=text_excluded
+        )
+    except Exception as exc:
+        print(f"      -> Text parser error: {type(exc).__name__}: {exc}")
+        fast_text_rows = []
+
+    if is_text_parser_result_valid(fast_text_rows):
+        print("      -> Extraction method: PDF text layer")
+        if isinstance(fast_text_rows, pd.DataFrame):
+            return fast_text_rows.to_dict(orient="records")
+        return fast_text_rows
 
     rendered_page = render_page(pdf_path, page_number)
 
