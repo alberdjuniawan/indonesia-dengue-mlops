@@ -591,6 +591,18 @@ function renderBatchTable() {
   const fmt = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   const frag = document.createDocumentFragment();
+  if (filtered.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.textContent = query
+      ? `No provinces match "${query}". Clear search to show all 38 provinces.`
+      : "No batch results available.";
+    tr.appendChild(td);
+    frag.appendChild(tr);
+    els.batchTbody.replaceChildren(frag);
+    return;
+  }
   for (const row of filtered) {
     const tr = document.createElement("tr");
     if (row.province === selectedProv) tr.className = "row--focus";
@@ -1093,8 +1105,12 @@ async function bootstrap() {
   });
 
   els.copyInsp.addEventListener("click", async () => {
-    await navigator.clipboard.writeText(els.inspCode.textContent);
-    els.copyInspLabel.textContent = "Copied";
+    try {
+      await navigator.clipboard.writeText(els.inspCode.textContent);
+      els.copyInspLabel.textContent = "Copied";
+    } catch {
+      els.copyInspLabel.textContent = "Unavailable";
+    }
     window.setTimeout(() => {
       els.copyInspLabel.textContent = "Copy";
     }, 2500);

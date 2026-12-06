@@ -305,4 +305,6 @@ def serve_console_ui() -> FileResponse:
     index_path = STATIC_DIR / "index.html"
     if not index_path.exists():
         raise HTTPException(status_code=404, detail="Inference UI is not available.")
-    return FileResponse(index_path)
+    return FileResponse(
+        index_path, headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
+    )
