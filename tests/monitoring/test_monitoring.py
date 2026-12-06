@@ -137,3 +137,35 @@ def test_continual_pipeline_automated_ingestion_none_mode() -> None:
     rep = run_automated_ingestion(source_mode="none")
     assert rep["source_mode"] == "none"
     assert rep["skdr"] == "skipped"
+
+
+def test_has_pending_skdr_pdfs_and_csv_max_period(tmp_path: Path) -> None:
+    from scripts.continual_pipeline import _csv_max_period, _has_pending_skdr_pdfs
+
+    raw_dir = tmp_path / "skdr" / "2026"
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "M12_2026.pdf").write_bytes(b"%PDF-1.4")
+    (raw_dir / "M14_2026.pdf").write_bytes(b"%PDF-1.4")
+
+    dengue_csv = tmp_path / "dengue.csv"
+    dengue_csv.write_text("year,week,province,cases\n2026,12,ACEH,40\n", encoding="utf-8")
+    report_csv = tmp_path / "report.csv"
+    report_csv.write_text("year,week,status\n2026,12,VALID\n", encoding="utf-8")
+
+    assert _csv_max_period(dengue_csv) == (2026, 12)
+    assert (
+        _has_pending_skdr_pdfs(
+            raw_dir=tmp_path / "skdr", dengue_csv=dengue_csv, report_csv=report_csv
+        )
+        is True
+    )
+
+    dengue_csv.write_text(
+        "year,week,province,cases\n2026,12,ACEH,40\n2026,14,ACEH,45\n", encoding="utf-8"
+    )
+    assert (
+        _has_pending_skdr_pdfs(
+            raw_dir=tmp_path / "skdr", dengue_csv=dengue_csv, report_csv=report_csv
+        )
+        is False
+    )
