@@ -150,7 +150,7 @@ def test_has_pending_skdr_pdfs_and_csv_max_period(tmp_path: Path) -> None:
     dengue_csv = tmp_path / "dengue.csv"
     dengue_csv.write_text("year,week,province,cases\n2026,12,ACEH,40\n", encoding="utf-8")
     report_csv = tmp_path / "report.csv"
-    report_csv.write_text("year,week,status\n2026,12,VALID\n", encoding="utf-8")
+    report_csv.write_text("year,week,status\n2026,12,VALID\n2026,14,ERROR\n", encoding="utf-8")
 
     assert _csv_max_period(dengue_csv) == (2026, 12)
     assert (
