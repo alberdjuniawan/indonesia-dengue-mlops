@@ -61,7 +61,10 @@ def _has_bps_api_key() -> bool:
 
 
 def _has_ocr_stack() -> bool:
-    return importlib.util.find_spec("paddleocr") is not None
+    return any(
+        importlib.util.find_spec(pkg) is not None
+        for pkg in ("pymupdf", "paddleocr", "easyocr", "pytesseract")
+    )
 
 
 def _csv_max_period(path: Path) -> tuple[int, int] | None:
