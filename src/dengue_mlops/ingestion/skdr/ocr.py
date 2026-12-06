@@ -7,12 +7,9 @@ from itertools import pairwise
 from pathlib import Path
 
 import cv2
-import easyocr
 import numpy as np
 import pandas as pd
 import pymupdf
-import torch
-from paddleocr import LayoutDetection
 
 from .ocr_parser import build_rows_from_candidates, match_province, parse_easyocr_detection
 from .page_locator import find_dengue_pages
@@ -61,17 +58,20 @@ TEXT_PARSER_REQUIRE_COMPLETE = True
 EXPECTED_PROVINCE_COUNT = 38
 
 
-GPU_ENABLED = os.getenv("DENGUE_OCR_GPU", "1") == "1" and torch.cuda.is_available()
-
-
 @lru_cache(maxsize=1)
 def get_layout_model():
+    from paddleocr import LayoutDetection
+
     return LayoutDetection(enable_mkldnn=False)
 
 
 @lru_cache(maxsize=1)
 def get_ocr_reader():
-    return easyocr.Reader(["en"], gpu=GPU_ENABLED)
+    import easyocr
+    import torch
+
+    gpu_enabled = os.getenv("DENGUE_OCR_GPU", "1") == "1" and torch.cuda.is_available()
+    return easyocr.Reader(["en"], gpu=gpu_enabled)
 
 
 def intersection_area(a, b) -> float:
