@@ -49,6 +49,7 @@ services:
       - MLFLOW_REGISTERED_MODEL=DengueOutbreakForecaster
     volumes:
       - ./models:/app/models
+      - ./config:/app/config
     depends_on:
       mlflow:
         condition: service_healthy
