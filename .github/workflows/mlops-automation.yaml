@@ -148,7 +148,7 @@ jobs:
           fi
           cd "$PROD_DIR"
           git fetch origin main
-          git checkout main
+          git checkout -f main
           git reset --hard origin/main
 
           cp -f "${{ github.workspace }}/models/registry/champion_model.json" "$PROD_DIR/models/registry/champion_model.json" || true
