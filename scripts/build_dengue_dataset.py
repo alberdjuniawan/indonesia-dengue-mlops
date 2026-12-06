@@ -14,6 +14,8 @@ RAW_DIR = Path("data/raw/skdr")
 
 OUTPUT_PATH = Path("data/processed/dengue.csv")
 
+CUMULATIVE_PATH = Path("data/processed/dengue_cumulative.csv")
+
 REPORT_PATH = Path("data/processed/dengue_ingestion_report.csv")
 
 
@@ -145,6 +147,52 @@ def _load_existing_dengue(path: Path) -> dict[tuple[int, int, str], dict]:
         }
 
 
+def _load_existing_cumulative(path: Path) -> dict[tuple[int, int, str], dict]:
+    if not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8", newline="") as file:
+        return {
+            (int(r["year"]), int(r["week"]), str(r["province"])): {
+                "year": int(r["year"]),
+                "week": int(r["week"]),
+                "province": str(r["province"]),
+                "cases": int(r["cases"]),
+            }
+            for r in csv.DictReader(file)
+        }
+
+
+def _convert_cumulative_to_weekly(
+    cumulative_rows: dict[tuple[int, int, str], dict],
+) -> dict[tuple[int, int, str], dict]:
+    """Convert YTD cumulative SKDR bulletin counts per (year, province) into weekly new cases."""
+    by_year_prov: dict[tuple[int, str], list[tuple[int, int]]] = {}
+    for (yr, wk, prov), row in cumulative_rows.items():
+        by_year_prov.setdefault((yr, prov), []).append((wk, int(row["cases"])))
+
+    weekly_rows: dict[tuple[int, int, str], dict] = {}
+    for (yr, prov), points in by_year_prov.items():
+        points.sort(key=lambda item: item[0])
+        prev_wk: int | None = None
+        prev_cum: int | None = None
+        for wk, cum in points:
+            if prev_wk is not None and prev_cum is not None and wk > prev_wk:
+                weekly_val = max(0, round((cum - prev_cum) / (wk - prev_wk)))
+            elif wk > 0:
+                weekly_val = round(cum / wk)
+            else:
+                weekly_val = cum
+            weekly_rows[(yr, wk, prov)] = {
+                "year": yr,
+                "week": wk,
+                "province": prov,
+                "cases": max(0, int(weekly_val)),
+            }
+            prev_wk = wk
+            prev_cum = cum
+    return weekly_rows
+
+
 def _load_existing_report(path: Path) -> dict[tuple[int, int], dict]:
     if not path.exists():
         return {}
@@ -173,15 +221,28 @@ def main() -> None:
         raise RuntimeError("No SKDR PDF reports found.")
 
     existing_rows = _load_existing_dengue(OUTPUT_PATH) if args.incremental else {}
+    existing_cumulative = _load_existing_cumulative(CUMULATIVE_PATH) if args.incremental else {}
     existing_report = _load_existing_report(REPORT_PATH) if args.incremental else {}
-    existing_periods = {(yr, wk) for yr, wk, _ in existing_rows}
-    if args.incremental and existing_periods:
+    existing_periods = {(yr, wk) for yr, wk, _ in existing_cumulative}
+    if not args.incremental:
+        existing_periods = set()
+    elif existing_periods:
         reports = [(p, yr, wk) for p, yr, wk in reports if (yr, wk) not in existing_periods]
         if not reports:
             print("All discovered SKDR PDF reports are already present in dengue.csv.")
             return
+    elif existing_rows:
+        # First incremental run with pre-seeded weekly baseline (e.g. W01-W12): only fetch newer periods.
+        max_existing_by_year: dict[int, int] = {}
+        for yr, wk, _ in existing_rows:
+            if yr not in max_existing_by_year or wk > max_existing_by_year[yr]:
+                max_existing_by_year[yr] = wk
+        reports = [(p, yr, wk) for p, yr, wk in reports if wk > max_existing_by_year.get(yr, 0)]
+        if not reports:
+            print("All discovered SKDR PDF reports are already covered in dengue.csv.")
+            return
 
-    all_rows: list[dict] = list(existing_rows.values())
+    cumulative_rows: dict[tuple[int, int, str], dict] = dict(existing_cumulative)
     report_map: dict[tuple[int, int], dict] = dict(existing_report)
 
     valid_count = 0
@@ -207,7 +268,8 @@ def main() -> None:
         if is_valid:
             valid_count += 1
 
-            all_rows.extend(rows)
+            for row in rows:
+                cumulative_rows[(int(row["year"]), int(row["week"]), str(row["province"]))] = row
 
             print(f"[{index:>2}/{total}] {label:<10} OK   {len(rows):>2} rows  {method}")
 
@@ -250,11 +312,25 @@ def main() -> None:
             "message": message,
         }
 
+    weekly_from_cumulative = _convert_cumulative_to_weekly(cumulative_rows)
+    merged_rows = dict(existing_rows)
+    merged_rows.update(weekly_from_cumulative)
+    all_rows = list(merged_rows.values())
+
     if not all_rows:
         raise RuntimeError("No valid dengue data extracted.")
 
     all_rows.sort(key=lambda row: (int(row["year"]), int(row["week"]), str(row["province"])))
+    cumulative_out = sorted(
+        cumulative_rows.values(),
+        key=lambda row: (int(row["year"]), int(row["week"]), str(row["province"])),
+    )
     report_rows = [report_map[k] for k in sorted(report_map)]
+
+    with CUMULATIVE_PATH.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=["year", "week", "province", "cases"])
+        writer.writeheader()
+        writer.writerows(cumulative_out)
 
     with OUTPUT_PATH.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=["year", "week", "province", "cases"])
