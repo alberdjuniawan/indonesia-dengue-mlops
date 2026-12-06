@@ -36,6 +36,9 @@ jobs:
             git clone https://github.com/alberdjuniawan/indonesia-dengue-mlops.git "$PROD_DIR"
           fi
           cd "$PROD_DIR"
+          git fetch origin main
+          git checkout -f main
+          git reset --hard origin/main
 
           FORCE_FLAG=""
           if [ "${{ github.event.inputs.force_retrain }}" = "true" ]; then
@@ -43,6 +46,8 @@ jobs:
           fi
           SOURCE="${{ github.event.inputs.ingestion_source || 'auto' }}"
           PSI="${{ github.event.inputs.psi_threshold || '0.25' }}"
+
+          uv sync --dev --extra ocr || uv sync --dev
 
           if [ ! -f "data/processed/dengue.csv" ]; then
             uv run python scripts/generate_dengue_data.py
@@ -54,12 +59,17 @@ jobs:
             uv run python scripts/build_features.py
           fi
 
-          uv sync --dev
           MLFLOW_DISABLE_AGENT_HINT=1 uv run python scripts/continual_pipeline.py \
             --ingestion-source "$SOURCE" \
             --psi-threshold "$PSI" \
             --api-url http://127.0.0.1:8000 \
             $FORCE_FLAG
+
+          if ! git diff --quiet config/province_baselines.json; then
+            git add config/province_baselines.json
+            git commit -m "chore: update weekly province baselines [skip ci]" || true
+            git push origin main || true
+          fi
 
           cp -f models/registry/continual_learning_report.json "${{ github.workspace }}/continual_learning_report.json" 2>/dev/null || true
 
