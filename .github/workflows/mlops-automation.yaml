@@ -143,13 +143,56 @@ jobs:
       - name: Sync repository and deploy production Compose stack
         run: |
           PROD_DIR="/home/dev/indonesia-dengue-mlops"
+          RUNTIME_STATE_DIR="${HOME}/.cache/dengue-mlops-runtime"
+          mkdir -p "${RUNTIME_STATE_DIR}"
+
           if [ ! -d "$PROD_DIR/.git" ]; then
             git clone https://github.com/alberdjuniawan/indonesia-dengue-mlops.git "$PROD_DIR"
           fi
           cd "$PROD_DIR"
+
+          if [ -f "config/province_baselines.json" ]; then
+            python3 -c "
+          import json, shutil
+          from pathlib import Path
+          def max_period(p: Path):
+              try:
+                  data = json.loads(p.read_text(encoding='utf-8'))
+                  return max((int(r.get('year', 0)), int(r.get('week', 0))) for r in data)
+              except Exception:
+                  return (0, 0)
+          cur = Path('config/province_baselines.json')
+          cached = Path('${RUNTIME_STATE_DIR}/province_baselines.json')
+          if cur.exists() and max_period(cur) >= max_period(cached):
+              shutil.copy2(cur, cached)
+          rep = Path('models/registry/continual_learning_report.json')
+          if rep.exists():
+              shutil.copy2(rep, Path('${RUNTIME_STATE_DIR}/continual_learning_report.json'))
+          "
+          fi
+
           git fetch origin main
           git checkout -f main
           git reset --hard origin/main
+
+          python3 -c "
+          import json, shutil
+          from pathlib import Path
+          def max_period(p: Path):
+              try:
+                  data = json.loads(p.read_text(encoding='utf-8'))
+                  return max((int(r.get('year', 0)), int(r.get('week', 0))) for r in data)
+              except Exception:
+                  return (0, 0)
+          repo_b = Path('config/province_baselines.json')
+          cached_b = Path('${RUNTIME_STATE_DIR}/province_baselines.json')
+          if cached_b.exists() and max_period(cached_b) >= max_period(repo_b):
+              shutil.copy2(cached_b, repo_b)
+              print(f'Preserved runtime province baselines: {max_period(cached_b)}')
+          cached_rep = Path('${RUNTIME_STATE_DIR}/continual_learning_report.json')
+          if cached_rep.exists():
+              shutil.copy2(cached_rep, Path('models/registry/continual_learning_report.json'))
+          "
 
           cp -f "${{ github.workspace }}/models/registry/champion_model.json" "$PROD_DIR/models/registry/champion_model.json" || true
           cp -f "${{ github.workspace }}/models/registry/model_metadata.json" "$PROD_DIR/models/registry/model_metadata.json" || true

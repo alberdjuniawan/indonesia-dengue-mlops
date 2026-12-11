@@ -60,7 +60,8 @@ jobs:
           fi
 
           MLFLOW_RUN_DIR="${HOME}/.cache/dengue-mlops-mlflow"
-          mkdir -p "${MLFLOW_RUN_DIR}/mlruns"
+          RUNTIME_STATE_DIR="${HOME}/.cache/dengue-mlops-runtime"
+          mkdir -p "${MLFLOW_RUN_DIR}/mlruns" "${RUNTIME_STATE_DIR}"
 
           MLFLOW_DISABLE_AGENT_HINT=1 uv run python scripts/continual_pipeline.py \
             --ingestion-source "$SOURCE" \
@@ -69,7 +70,14 @@ jobs:
             --api-url http://127.0.0.1:8000 \
             $FORCE_FLAG
 
+          cp -f config/province_baselines.json "${RUNTIME_STATE_DIR}/province_baselines.json" 2>/dev/null || true
+          cp -f models/registry/continual_learning_report.json "${RUNTIME_STATE_DIR}/continual_learning_report.json" 2>/dev/null || true
+
+          curl -fsS -X POST http://127.0.0.1:8000/v1/model/reload >/dev/null 2>&1 || true
+
           if ! git diff --quiet config/province_baselines.json; then
+            git config user.name "${GIT_AUTHOR_NAME:-dengue-mlops-bot}"
+            git config user.email "${GIT_AUTHOR_EMAIL:-bot@users.noreply.github.com}"
             git add config/province_baselines.json
             git commit -m "chore: update weekly province baselines [skip ci]" || true
             git push origin main || true
