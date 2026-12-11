@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -276,6 +276,14 @@ def reload_champion_model() -> dict[str, Any]:
         "version": champion_metadata.get("version"),
         "reloaded_at": datetime.now(UTC).isoformat(),
     }
+
+
+@app.middleware("http")
+async def add_no_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path in {"/v1/provinces", "/v1/monitoring/continual-status"}:
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
 
 
 @app.get("/v1/monitoring/continual-status")
