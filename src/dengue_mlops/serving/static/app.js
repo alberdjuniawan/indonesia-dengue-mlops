@@ -76,6 +76,7 @@ const els = {
   sparkDots: document.getElementById("spark-dots"),
   sparkDelta: document.getElementById("spark-delta"),
   meterCells: document.getElementById("meter-cells"),
+  meterMaxLabel: document.getElementById("meter-max-label"),
   statIncidence: document.getElementById("stat-incidence"),
   statLatency: document.getElementById("stat-latency"),
   statVersion: document.getElementById("stat-version"),
@@ -114,6 +115,14 @@ const els = {
   perfDegradation: document.getElementById("perf-degradation"),
   perfAlert: document.getElementById("perf-alert"),
   perfR2: document.getElementById("perf-r2"),
+  driftActionBadge: document.getElementById("drift-action-badge"),
+  driftIngestMeta: document.getElementById("drift-ingest-meta"),
+  driftMaxPsi: document.getElementById("drift-max-psi"),
+  driftPredPsi: document.getElementById("drift-pred-psi"),
+  driftFeatureRatio: document.getElementById("drift-feature-ratio"),
+  driftGateSummary: document.getElementById("drift-gate-summary"),
+  driftBars: document.getElementById("drift-bars"),
+  driftBarsWrap: document.getElementById("drift-bars-wrap"),
   opsSummary: document.getElementById("ops-summary"),
   asciiCanvas: document.getElementById("ascii-field"),
 };
@@ -127,7 +136,13 @@ function hideGlobalError() {
   els.globalError.hidden = true;
 }
 
-function classifyRisk(cases) {
+function classifyRisk(cases, population = 0) {
+  if (population > 0) {
+    const incidence = (cases / population) * 100000;
+    if (incidence < 2.0) return { label: "Low risk", tone: "low" };
+    if (incidence < 5.0) return { label: "Watch level", tone: "watch" };
+    return { label: "Alert level", tone: "alert" };
+  }
   if (cases < 25) return { label: "Low risk", tone: "low" };
   if (cases <= 75) return { label: "Watch level", tone: "watch" };
   return { label: "Alert level", tone: "alert" };
@@ -143,11 +158,15 @@ function initMeterCells() {
   els.meterCells.replaceChildren(frag);
 }
 
-function renderMeter(cases) {
+function renderMeter(cases, population = 0) {
   const cells = [...els.meterCells.children];
-  const ratio = Math.min(1, Math.max(0, cases / 500));
+  const maxScale = Math.max(500, Math.ceil((Math.max(cases, 1) * 1.3) / 250) * 250);
+  if (els.meterMaxLabel) {
+    els.meterMaxLabel.textContent = `${new Intl.NumberFormat("en-US").format(maxScale)}+`;
+  }
+  const ratio = Math.min(1, Math.max(0, cases / maxScale));
   const activeCount = Math.max(cases > 0 ? 1 : 0, Math.round(ratio * METER_CELL_COUNT));
-  const risk = classifyRisk(cases);
+  const risk = classifyRisk(cases, population);
   const activeClass =
     risk.tone === "alert"
       ? "meter-cell--alert"
@@ -476,7 +495,7 @@ async function runSingleForecast() {
     state.pulseAt = performance.now();
 
     const predicted = Number(data.predicted_cases);
-    const risk = classifyRisk(predicted);
+    const risk = classifyRisk(predicted, payload.population);
     state.riskTone = risk.tone;
     const incidence = (predicted / payload.population) * 100000;
 
@@ -490,7 +509,7 @@ async function runSingleForecast() {
 
     animateNumberTick(els.readoutCases, state.lastDisplayedCases, predicted);
     state.lastDisplayedCases = predicted;
-    renderMeter(predicted);
+    renderMeter(predicted, payload.population);
     renderSparkline(payload, predicted);
 
     els.statIncidence.textContent = `${incidence.toFixed(2)}`;
@@ -500,6 +519,7 @@ async function runSingleForecast() {
 
     // Sync feedback defaults
     els.fbProvince.value = data.province;
+    syncComboboxDisplay("fb-province");
     els.fbYear.value = data.year;
     els.fbWeek.value = data.week;
     els.fbPredicted.value = predicted.toFixed(2);
@@ -626,7 +646,7 @@ function renderBatchTable() {
     const track = document.createElement("div");
     track.className = "bar-track";
     const fill = document.createElement("div");
-    const risk = classifyRisk(row.predicted_cases);
+    const risk = classifyRisk(row.predicted_cases, row.population);
     fill.className = `bar-fill ${risk.tone === "alert" ? "bar-fill--alert" : ""}`;
     fill.style.transform = `scaleX(${Math.min(1, row.predicted_cases / maxCases).toFixed(3)})`;
     track.appendChild(fill);
@@ -646,6 +666,256 @@ function renderBatchTable() {
   els.batchTbody.replaceChildren(frag);
 }
 
+const comboboxControllers = new Map();
+
+function syncComboboxDisplay(selectId) {
+  const ctrl = comboboxControllers.get(selectId);
+  if (ctrl) ctrl.sync();
+}
+
+function setupProvinceComboboxes() {
+  const fmtInt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+  document.querySelectorAll(".combobox[data-combobox]").forEach((root) => {
+    const selectId = root.dataset.combobox;
+    const selectEl = document.getElementById(selectId);
+    const trigger = root.querySelector(".combobox-trigger");
+    const valueEl = root.querySelector(".combobox-value");
+    const metaEl = root.querySelector(".combobox-meta");
+    const popover = root.querySelector(".combobox-popover");
+    const searchInput = root.querySelector(".combobox-search");
+    const listEl = root.querySelector(".combobox-list");
+    if (!selectEl || !trigger || !popover || !searchInput || !listEl) return;
+
+    let focusedIdx = -1;
+    let filteredProvinces = [];
+
+    const sync = () => {
+      const selected = selectEl.value || state.provinces[0]?.province || "";
+      const base = state.provinceMap.get(selected);
+      if (valueEl) valueEl.textContent = selected || "Select province";
+      if (metaEl) {
+        metaEl.textContent = base
+          ? `W${String(base.week).padStart(2, "0")} · ${fmtInt.format(base.cases_lag_1)}/wk`
+          : "38 regions";
+      }
+      renderOptions();
+    };
+
+    const close = ({ focusTrigger = false } = {}) => {
+      if (popover.hidden) return;
+      popover.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      focusedIdx = -1;
+      if (focusTrigger) trigger.focus();
+    };
+
+    const selectProvince = (provinceName) => {
+      if (!provinceName) return;
+      selectEl.value = provinceName;
+      sync();
+      close({ focusTrigger: true });
+      selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    const renderOptions = () => {
+      const q = searchInput.value.trim().toLowerCase();
+      filteredProvinces = state.provinces.filter((p) =>
+        p.province.toLowerCase().includes(q),
+      );
+      const frag = document.createDocumentFragment();
+      if (!filteredProvinces.length) {
+        const empty = document.createElement("li");
+        empty.className = "combobox-empty";
+        empty.textContent = `No province matching "${searchInput.value.trim()}"`;
+        frag.appendChild(empty);
+        listEl.replaceChildren(frag);
+        focusedIdx = -1;
+        return;
+      }
+      const currentVal = selectEl.value;
+      filteredProvinces.forEach((p, idx) => {
+        const li = document.createElement("li");
+        li.className = "combobox-option";
+        if (idx === focusedIdx) li.classList.add("is-focused");
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", String(p.province === currentVal));
+        li.dataset.value = p.province;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "combobox-option-name";
+        nameSpan.appendChild(highlightQuery(p.province, searchInput.value.trim()));
+
+        const metaSpan = document.createElement("span");
+        metaSpan.className = "combobox-option-meta";
+        metaSpan.textContent = `${fmtInt.format(p.cases_lag_1)} /wk`;
+
+        li.append(nameSpan, metaSpan);
+        li.addEventListener("click", () => selectProvince(p.province));
+        frag.appendChild(li);
+      });
+      listEl.replaceChildren(frag);
+    };
+
+    const open = () => {
+      comboboxControllers.forEach((other, otherId) => {
+        if (otherId !== selectId) other.close();
+      });
+      popover.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      searchInput.value = "";
+      renderOptions();
+      const curIdx = filteredProvinces.findIndex((p) => p.province === selectEl.value);
+      focusedIdx = curIdx >= 0 ? curIdx : 0;
+      renderOptions();
+      const activeOpt = listEl.querySelector('.combobox-option[aria-selected="true"]');
+      if (activeOpt) activeOpt.scrollIntoView({ block: "nearest" });
+      window.requestAnimationFrame(() => searchInput.focus());
+    };
+
+    trigger.addEventListener("click", () => {
+      if (popover.hidden) open();
+      else close();
+    });
+
+    searchInput.addEventListener("input", () => {
+      focusedIdx = 0;
+      renderOptions();
+    });
+
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close({ focusTrigger: true });
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (!filteredProvinces.length) return;
+        focusedIdx = (focusedIdx + 1) % filteredProvinces.length;
+        renderOptions();
+        listEl.children[focusedIdx]?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!filteredProvinces.length) return;
+        focusedIdx = (focusedIdx - 1 + filteredProvinces.length) % filteredProvinces.length;
+        renderOptions();
+        listEl.children[focusedIdx]?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const chosen = filteredProvinces[focusedIdx] || filteredProvinces[0];
+        if (chosen) selectProvince(chosen.province);
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!root.contains(e.target)) close();
+    });
+
+    comboboxControllers.set(selectId, { sync, close });
+    sync();
+  });
+}
+
+function renderDriftDashboard(cont) {
+  if (!cont || !els.driftActionBadge) return;
+
+  const drift = cont.drift_assessment || {};
+  const cov = drift.covariate_drift || {};
+  const pred = drift.prediction_drift || {};
+  const gate = cont.champion_challenger_gate || {};
+  const psiScores = cov.psi_scores || {};
+
+  const action = cont.action || "NOT_RUN_YET";
+  const statusLabel = drift.status || action;
+  els.driftActionBadge.textContent = `${statusLabel}${cont.action ? ` · ${cont.action}` : ""}`;
+
+  if (els.driftMaxPsi) {
+    els.driftMaxPsi.textContent = cov.max_psi != null ? Number(cov.max_psi).toFixed(3) : "--";
+  }
+  if (els.driftPredPsi) {
+    els.driftPredPsi.textContent =
+      pred.prediction_psi != null ? Number(pred.prediction_psi).toFixed(3) : "--";
+  }
+  if (els.driftFeatureRatio) {
+    const total = Object.keys(psiScores).length;
+    const driftedCount = (cov.drifted_features || []).length;
+    els.driftFeatureRatio.textContent = total ? `${driftedCount} / ${total}` : "--";
+  }
+
+  if (els.driftGateSummary) {
+    if (gate.sla_gate) {
+      els.driftGateSummary.textContent = gate.approved
+        ? `Challenger promoted (MAE ${Number(gate.challenger_mae).toFixed(2)})`
+        : `Incumbent kept (MAE ${Number(gate.challenger_mae).toFixed(2)} vs threshold)`;
+    } else if (cont.detail) {
+      els.driftGateSummary.textContent = cont.detail;
+    }
+  }
+
+  if (els.driftIngestMeta) {
+    const badges = [];
+    const ing = cont.ingestion || {};
+    if (ing.skdr) badges.push({ text: `SKDR: ${ing.skdr}`, tone: "ok" });
+    if (ing.weather) badges.push({ text: `Weather: ${ing.weather}`, tone: "ok" });
+    if (drift.should_retrain != null) {
+      badges.push({
+        text: drift.should_retrain ? "Drift >= 0.25 (Retrain)" : "PSI < 0.25 (Stable)",
+        tone: drift.should_retrain ? "warn" : "ok",
+      });
+    }
+    const frag = document.createDocumentFragment();
+    for (const b of badges) {
+      const span = document.createElement("span");
+      span.className = `drift-badge drift-badge--${b.tone}`;
+      span.textContent = b.text;
+      frag.appendChild(span);
+    }
+    els.driftIngestMeta.replaceChildren(frag);
+  }
+
+  if (els.driftBars) {
+    const entries = Object.entries(psiScores)
+      .sort((a, b) => Number(b[1]) - Number(a[1]))
+      .slice(0, 8);
+    if (els.driftBarsWrap) {
+      els.driftBarsWrap.hidden = entries.length === 0 && !gate.sla_gate && !cont.detail;
+    }
+    if (!entries.length) {
+      const p = document.createElement("p");
+      p.className = "field-hint";
+      p.textContent = "No continual drift audit recorded on disk yet.";
+      els.driftBars.replaceChildren(p);
+      return;
+    }
+    const maxScore = Math.max(0.5, ...entries.map(([, val]) => Number(val)));
+    const frag = document.createDocumentFragment();
+    for (const [name, rawScore] of entries) {
+      const score = Number(rawScore);
+      const row = document.createElement("div");
+      row.className = "drift-bar-row";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "drift-bar-name";
+      nameEl.textContent = name;
+      nameEl.title = name;
+
+      const track = document.createElement("div");
+      track.className = "drift-bar-track";
+      const fill = document.createElement("div");
+      const tier = score >= 0.25 ? "high" : score >= 0.1 ? "mod" : "ok";
+      fill.className = `drift-bar-fill drift-bar-fill--${tier}`;
+      fill.style.width = `${Math.min(100, (score / maxScore) * 100).toFixed(1)}%`;
+      track.appendChild(fill);
+
+      const valEl = document.createElement("span");
+      valEl.className = "drift-bar-val";
+      valEl.textContent = score.toFixed(2);
+
+      row.append(nameEl, track, valEl);
+      frag.appendChild(row);
+    }
+    els.driftBars.replaceChildren(frag);
+  }
+}
+
 async function refreshPerformance() {
   try {
     const [perfRes, contRes] = await Promise.all([
@@ -660,9 +930,12 @@ async function refreshPerformance() {
       els.perfDegradation.textContent = Number(perf.degradation_ratio ?? 0).toFixed(4);
       els.perfAlert.textContent = perf.alert_triggered ? "Alert triggered" : "Normal";
     }
-    if (contRes.ok && els.opsSummary) {
+    if (contRes.ok) {
       const cont = await contRes.json();
-      els.opsSummary.textContent = JSON.stringify(cont, null, 2);
+      renderDriftDashboard(cont);
+      if (els.opsSummary) {
+        els.opsSummary.textContent = JSON.stringify(cont, null, 2);
+      }
     }
   } catch {
     // Non-blocking
@@ -1216,13 +1489,17 @@ async function bootstrap() {
       if (state.provinceMap.has("JAWA BARAT")) {
         els.provinceSelect.value = "JAWA BARAT";
       }
+      setupProvinceComboboxes();
       populateProvinceForm(state.provinceMap.get(els.provinceSelect.value));
+      syncComboboxDisplay("input-province");
+      syncComboboxDisplay("fb-province");
     }
   } catch (err) {
     showGlobalError(`Unable to connect to inference backend: ${err.message}`);
   }
 
   await runSingleForecast();
+  refreshPerformance();
 }
 
 bootstrap();

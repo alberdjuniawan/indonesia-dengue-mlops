@@ -8,14 +8,14 @@
       content="Interactive forecast instrument for weekly dengue case inference across 38 Indonesian provinces."
     />
     <title>Indonesia Dengue Forecast Console</title>
-    <link rel="icon" type="image/png" href="/static/logo.png?v=20261207a" />
+    <link rel="icon" type="image/png" href="/static/logo.png?v=20261207b" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/app.css?v=20261207a" />
+    <link rel="stylesheet" href="/static/app.css?v=20261207b" />
   </head>
   <body>
     <header class="topbar">
@@ -23,7 +23,7 @@
         <div class="brand">
           <div class="brand-mark">
             <img
-              src="/static/logo.png?v=20261207a"
+              src="/static/logo.png?v=20261207b"
               alt="Indonesia Dengue Forecast emblem"
               width="36"
               height="36"
@@ -169,10 +169,38 @@
 
               <div class="form-grid">
                 <div class="field field--full">
-                  <label class="field-label" for="input-province">Province (38 Kemenkes regions)</label>
-                  <select id="input-province" name="province" class="select" required>
-                    <option value="JAWA BARAT">JAWA BARAT</option>
-                  </select>
+                  <label class="field-label" for="input-province-trigger">Province (38 Kemenkes regions)</label>
+                  <div class="combobox" data-combobox="input-province">
+                    <select id="input-province" name="province" class="combobox-native" aria-hidden="true" tabindex="-1" required>
+                      <option value="JAWA BARAT">JAWA BARAT</option>
+                    </select>
+                    <button
+                      id="input-province-trigger"
+                      type="button"
+                      class="combobox-trigger"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                    >
+                      <span class="combobox-value">JAWA BARAT</span>
+                      <span class="combobox-trigger-right">
+                        <span class="combobox-meta">Loading...</span>
+                        <svg class="combobox-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                      </span>
+                    </button>
+                    <div class="combobox-popover" hidden>
+                      <div class="combobox-search-wrap">
+                        <input
+                          type="search"
+                          class="input combobox-search"
+                          placeholder="Search 38 provinces..."
+                          aria-label="Search province"
+                        />
+                      </div>
+                      <ul class="combobox-list" role="listbox" aria-label="Provinces"></ul>
+                    </div>
+                  </div>
                   <span id="hint-province" class="field-hint">
                     Auto-loads latest ingested SKDR case history, BPS population &amp; ERA5-Land weather.
                   </span>
@@ -530,10 +558,10 @@
                   <div id="meter-cells" class="meter-cells" aria-hidden="true"></div>
                   <div class="meter-scale">
                     <span>0</span>
-                    <span>Low &lt; 25</span>
-                    <span>Watch 25 to 75</span>
-                    <span>Alert &gt; 75</span>
-                    <span>500+</span>
+                    <span>Low &lt; 2/100k</span>
+                    <span>Watch 2–5/100k</span>
+                    <span>Alert &gt;= 5/100k</span>
+                    <span id="meter-max-label">1,000+</span>
                   </div>
                 </div>
 
@@ -555,7 +583,7 @@
                     <span>W-3</span>
                     <span>W-2</span>
                     <span>W-1</span>
-                    <span>Target W</span>
+                    <span>Forecast</span>
                   </div>
                 </div>
 
@@ -726,8 +754,36 @@
             <div class="panel-body">
               <div class="form-grid">
                 <div class="field field--full">
-                  <label class="field-label" for="fb-province">Province</label>
-                  <select id="fb-province" name="province" class="select"></select>
+                  <label class="field-label" for="fb-province-trigger">Province</label>
+                  <div class="combobox" data-combobox="fb-province">
+                    <select id="fb-province" name="province" class="combobox-native" aria-hidden="true" tabindex="-1"></select>
+                    <button
+                      id="fb-province-trigger"
+                      type="button"
+                      class="combobox-trigger"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                    >
+                      <span class="combobox-value">JAWA BARAT</span>
+                      <span class="combobox-trigger-right">
+                        <span class="combobox-meta">Select region</span>
+                        <svg class="combobox-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                      </span>
+                    </button>
+                    <div class="combobox-popover" hidden>
+                      <div class="combobox-search-wrap">
+                        <input
+                          type="search"
+                          class="input combobox-search"
+                          placeholder="Search 38 provinces..."
+                          aria-label="Search feedback province"
+                        />
+                      </div>
+                      <ul class="combobox-list" role="listbox" aria-label="Feedback provinces"></ul>
+                    </div>
+                  </div>
                   <span class="field-hint">Province where actual cases were reported.</span>
                 </div>
 
@@ -844,18 +900,54 @@
               </div>
             </article>
 
-            <section class="cut graphite">
-              <div class="graphite-bar">
-                <span class="stat-label">Scheduled drift & continual status</span>
-                <span class="readout-period">GET /v1/monitoring/continual-status</span>
+            <section class="cut" aria-live="polite">
+              <div class="panel-head">
+                <h2>Scheduled drift &amp; continual audit</h2>
+                <span id="drift-action-badge" class="readout-period">Checking...</span>
               </div>
-              <pre id="ops-summary" class="code-view"><code>Loading continual learning audit status...</code></pre>
+              <div class="panel-body">
+                <div class="drift-badges" id="drift-ingest-meta"></div>
+
+                <div class="stat-row">
+                  <div class="stat-cell">
+                    <span class="stat-label">Covariate max PSI</span>
+                    <span id="drift-max-psi" class="stat-value">--</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-label">Prediction PSI</span>
+                    <span id="drift-pred-psi" class="stat-value">--</span>
+                  </div>
+                  <div class="stat-cell">
+                    <span class="stat-label">Drifted features</span>
+                    <span id="drift-feature-ratio" class="stat-value">--</span>
+                  </div>
+                </div>
+
+                <div id="drift-bars-wrap" class="drift-bars-wrap">
+                  <div class="drift-bars-head">
+                    <span class="subsection-title">Top feature PSI (threshold 0.25)</span>
+                    <span id="drift-gate-summary" class="field-hint">SLA gate pending</span>
+                  </div>
+                  <div id="drift-bars" class="drift-bars"></div>
+                </div>
+
+                <p class="field-hint drift-note">
+                  PSI compares the trailing 12 weeks (456 rows) against seasonal-matched historical ISO weeks across 10 quantile bins. &lt;0.10 stable, 0.10–0.25 moderate, &gt;=0.25 drift trigger.
+                </p>
+
+                <details class="json-details">
+                  <summary>Inspect raw audit payload (GET /v1/monitoring/continual-status)</summary>
+                  <div class="cut graphite json-details-box">
+                    <pre id="ops-summary" class="code-view"><code>Loading continual learning audit status...</code></pre>
+                  </div>
+                </details>
+              </div>
             </section>
           </div>
         </div>
       </section>
     </main>
 
-    <script type="module" src="/static/app.js?v=20261207a"></script>
+    <script type="module" src="/static/app.js?v=20261207b"></script>
   </body>
 </html>
